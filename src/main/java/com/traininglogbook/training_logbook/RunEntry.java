@@ -26,6 +26,7 @@ public class RunEntry {
     private String pace;          // Stored as "MM:SS"
     private String totalTime;     // Stored as "MM:SS" or "HH:MM:SS"
     private String workoutType;   // Easy, Wprkout, Long Run, Tempo, Recovery, etc.
+    private String shoe;          // Shoe worn for the run
 
     // Allow longer text (up to 1000 characters) for notes and workout details
     @Column(length = 1000)
@@ -53,6 +54,21 @@ public class RunEntry {
         this.totalTime = totalTime;
         this.workoutType = workoutType;
         this.notes = notes;
+    }
+
+    // Overloaded constructor including shoe selection
+    public RunEntry(
+            String athleteName,
+            LocalDate runDate,
+            String sessionSlot,
+            Double mileage,
+            String pace,
+            String totalTime,
+            String workoutType,
+            String shoe,
+            String notes) {
+        this(athleteName, runDate, sessionSlot, mileage, pace, totalTime, workoutType, notes);
+        this.shoe = shoe;
     }
 
     // Getters and setters used by Spring to convert between Java objects and json
@@ -118,6 +134,14 @@ public class RunEntry {
 
     public void setWorkoutType(String workoutType) {
         this.workoutType = workoutType;
+    }
+
+    public String getShoe() {
+        return shoe;
+    }
+
+    public void setShoe(String shoe) {
+        this.shoe = shoe;
     }
 
     public String getNotes() {

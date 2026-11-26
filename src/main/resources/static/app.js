@@ -1,14 +1,11 @@
-/**
- * 9STRIDE//OPS — Carter's Training Logbook
- * Application Frontend Controller & REST API Integration
- *
- * NOTE: All business logic, weekly summary aggregations, and pace/mileage/time math
- * live in the Spring Boot backend (TrainingLogService).
- * This file serves as a thin UI layer managing DOM rendering, modal triggers,
- * and REST fetch() calls.
- */
+// 9STRIDE//OPS — Carter's Training Logbook
+// Thin UI controller: DOM rendering and REST fetch() calls only.
+// All math, shoe totals, and weekly aggregations live in Java (TrainingLogService).
 
-let cachedRuns = [];
+const CURRENT_ATHLETE = 'Carter';
+const WEEK_START = '2026-08-24';
+const WEEK_END = '2026-08-30';
+const WEEK_GOAL = 55;
 
 const WEEK_DATES = [
   '2026-08-24',
@@ -20,16 +17,21 @@ const WEEK_DATES = [
   '2026-08-30'
 ];
 
+let cachedRuns = [];
+let dailyLogsByDate = {};
+let currentInjuryDateIso = WEEK_START;
+let hasAttemptedInitialSeed = false;
+
+const commentDebounceTimers = {};
+let calcDebounceTimer = null;
+
 // ==========================================
 // 1. GLOBAL WINDOW-ATTACHED MODAL HANDLERS
 // ==========================================
 
-/**
- * Open '+ Add Run' Modal.
- * Pre-fills date and slot if provided, or defaults to 2026-08-24, Run 1.
- */
+// Opens the Add Run modal and pre-fills date/slot
 window.openAddRunModal = function(arg1, arg2) {
-  let defaultDate = '2026-08-24';
+  let defaultDate = WEEK_START;
   let defaultSlot = 'Run 1';
 
   if (typeof arg1 === 'string' && arg1) {
@@ -70,8 +72,8 @@ window.openAddRunModal = function(arg1, arg2) {
   const paceEl = document.getElementById('modal-pace');
   if (paceEl) paceEl.value = '';
 
-  const notesEl = document.getElementById('modal-notes');
-  if (notesEl) notesEl.value = '';
+  const shoeEl = document.getElementById('modal-shoe');
+  if (shoeEl) shoeEl.value = '';
 
   const calcStatus = document.getElementById('modal-calc-status');
   if (calcStatus) calcStatus.textContent = 'Fill any 2 to auto-solve 3rd';
@@ -85,9 +87,7 @@ window.openAddRunModal = function(arg1, arg2) {
   showModalDialog();
 };
 
-/**
- * Close Add/Edit Run Modal.
- */
+// Closes the Add/Edit Run modal
 window.closeAddRunModal = function() {
   const modalWrapper = document.getElementById('run-edit-modal-wrapper');
   const modalDialog = document.getElementById('run-edit-dialog');
@@ -101,9 +101,7 @@ window.closeAddRunModal = function() {
   }
 };
 
-/**
- * Open Modal in Edit Mode for an existing Run ID.
- */
+// Opens the Edit Run modal populated with the selected run's saved data
 window.openEditRunModal = function(runId) {
   const run = cachedRuns.find(r => String(r.id) === String(runId));
   if (!run) return;
@@ -115,7 +113,7 @@ window.openEditRunModal = function(runId) {
   if (titleEl) titleEl.textContent = 'Edit Training Run';
 
   const dateEl = document.getElementById('modal-date');
-  if (dateEl) dateEl.value = run.runDate || '2026-08-24';
+  if (dateEl) dateEl.value = run.runDate || WEEK_START;
 
   const slotEl = document.getElementById('modal-run-type');
   if (slotEl) slotEl.value = run.sessionSlot || 'Run 1';
@@ -132,8 +130,8 @@ window.openEditRunModal = function(runId) {
   const paceEl = document.getElementById('modal-pace');
   if (paceEl) paceEl.value = run.pace || '';
 
-  const notesEl = document.getElementById('modal-notes');
-  if (notesEl) notesEl.value = run.notes || '';
+  const shoeEl = document.getElementById('modal-shoe');
+  if (shoeEl) shoeEl.value = run.shoe || '';
 
   const calcStatus = document.getElementById('modal-calc-status');
   if (calcStatus) calcStatus.textContent = 'Fill any 2 to auto-solve 3rd';
@@ -147,13 +145,7 @@ window.openEditRunModal = function(runId) {
   showModalDialog();
 };
 
-/**
- * 3-Way Auto-Calculator: Distance (mi), Duration (h:mm:ss), Avg Pace (/mi).
- * Delegated to Spring Boot backend: POST /api/calculator/solve.
- * Debounced by 300ms for smooth interactive typing.
- */
-let calcDebounceTimer = null;
-
+// Debounces 3-way calculator inputs before calling Java POST /api/calculator/solve
 window.onCalcInput = function(changedField) {
   clearTimeout(calcDebounceTimer);
   calcDebounceTimer = setTimeout(() => {
@@ -161,9 +153,7 @@ window.onCalcInput = function(changedField) {
   }, 300);
 };
 
-/**
- * Performs backend POST call to solve the missing metric.
- */
+// Calls Java backend to calculate whichever of mileage, pace, or totalTime is missing
 async function requestBackendCalculation(changedField) {
   const milesInput = document.getElementById('modal-miles');
   const timeInput = document.getElementById('modal-time');
@@ -218,10 +208,7 @@ async function requestBackendCalculation(changedField) {
   }
 }
 
-/**
- * Handle form submission: POST to /api/runs (or delete existing + POST for edits).
- * The Java backend automatically runs autoFillRunMetrics() before saving.
- */
+// Saves a run using POST /api/runs (new) or PUT /api/runs/{id} (in-place edit)
 window.saveRun = async function(event) {
   if (event) event.preventDefault();
 
@@ -234,31 +221,30 @@ window.saveRun = async function(event) {
   const milesInput = document.getElementById('modal-miles');
   const timeInput = document.getElementById('modal-time');
   const paceInput = document.getElementById('modal-pace');
-  const notesInput = document.getElementById('modal-notes');
+  const shoeInput = document.getElementById('modal-shoe');
 
   const miles = parseFloat(milesInput ? milesInput.value : '0') || null;
   const timeStr = timeInput ? timeInput.value.trim() : '';
   const paceStr = paceInput ? paceInput.value.trim() : '';
+  const shoeStr = shoeInput ? shoeInput.value.trim() : '';
 
   const payload = {
-    athleteName: 'Carter',
-    runDate: normalizeDateToIso(dateInput ? dateInput.value : '2026-08-24'),
+    athleteName: CURRENT_ATHLETE,
+    runDate: normalizeDateToIso(dateInput ? dateInput.value : WEEK_START),
     sessionSlot: slotInput ? slotInput.value : 'Run 1',
     mileage: miles,
     pace: paceStr || null,
     totalTime: timeStr || null,
     workoutType: workoutTypeInput ? workoutTypeInput.value : 'Normal Run',
-    notes: notesInput ? notesInput.value.trim() : ''
+    shoe: shoeStr || null
   };
 
   try {
-    // If editing an existing run, delete prior record first
-    if (runId) {
-      await fetch(`/api/runs/${runId}`, { method: 'DELETE' });
-    }
+    const url = runId ? `/api/runs/${runId}` : '/api/runs';
+    const method = runId ? 'PUT' : 'POST';
 
-    const res = await fetch('/api/runs', {
-      method: 'POST',
+    const res = await fetch(url, {
+      method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
@@ -268,16 +254,14 @@ window.saveRun = async function(event) {
     }
 
     window.closeAddRunModal();
-    await fetchAndRenderRuns();
+    await fetchAndRenderAll();
   } catch (err) {
     console.error('Save run failed:', err);
     alert('Failed to save run to backend database. Please check console.');
   }
 };
 
-/**
- * Handle Run Deletion: DELETE /api/runs/{id}.
- */
+// Deletes a run via DELETE /api/runs/{id}
 window.handleModalDelete = async function() {
   const idEl = document.getElementById('modal-run-id');
   const runId = idEl ? idEl.value : '';
@@ -294,7 +278,7 @@ window.handleModalDelete = async function() {
     }
 
     window.closeAddRunModal();
-    await fetchAndRenderRuns();
+    await fetchAndRenderAll();
   } catch (err) {
     console.error('Delete run failed:', err);
     alert('Failed to delete run from backend database.');
@@ -305,34 +289,41 @@ window.handleModalDelete = async function() {
 // 2. INJURY TELEMETRY MODAL HANDLERS
 // ==========================================
 
-window.openInjuryModal = function(date, status, area, side, pain, action, notes) {
+// Opens the injury modal for a date ("YYYY-MM-DD") and loads values from dailyLogsByDate
+window.openInjuryModal = function(dateIso) {
+  const iso = normalizeDateToIso(dateIso);
+  currentInjuryDateIso = iso;
+
   const modalWrapper = document.getElementById('injury-modal-wrapper');
   if (!modalWrapper) return;
 
+  const log = getOrInitDailyLog(iso);
+
   const dateBadge = document.getElementById('injury-modal-date-badge');
-  if (dateBadge) dateBadge.textContent = `${date || '8/24'} — Health Status`;
+  if (dateBadge) dateBadge.textContent = `${formatIsoToShort(iso)} — Health Status`;
 
   const areaEl = document.getElementById('injury-problem-area');
-  if (areaEl) areaEl.value = area || 'None';
+  if (areaEl) areaEl.value = log.injuryArea || 'None';
 
   const sideEl = document.getElementById('injury-side-location');
-  if (sideEl) sideEl.value = side || 'Bilateral';
+  if (sideEl) sideEl.value = log.injurySide || 'Bilateral';
 
   const painSlider = document.getElementById('injury-pain-slider');
   if (painSlider) {
-    painSlider.value = pain != null ? pain : 0;
+    painSlider.value = log.injuryPainLevel != null ? log.injuryPainLevel : 0;
     window.updatePainScoreDisplay(painSlider.value);
   }
 
   const actionEl = document.getElementById('injury-action-status');
-  if (actionEl) actionEl.value = action || 'Cleared';
+  if (actionEl) actionEl.value = log.injuryAction || 'Cleared';
 
   const notesEl = document.getElementById('injury-symptom-notes');
-  if (notesEl) notesEl.value = notes || '';
+  if (notesEl) notesEl.value = log.injuryNotes || '';
 
   modalWrapper.classList.remove('hidden');
 };
 
+// Closes the injury telemetry modal
 window.closeInjuryModal = function() {
   const modalWrapper = document.getElementById('injury-modal-wrapper');
   if (modalWrapper) modalWrapper.classList.add('hidden');
@@ -342,6 +333,7 @@ window.toggleNoIssuesState = function() {
   window.markAsNoIssues();
 };
 
+// Resets injury modal inputs to healthy/cleared defaults
 window.markAsNoIssues = function() {
   const areaEl = document.getElementById('injury-problem-area');
   if (areaEl) areaEl.value = 'None';
@@ -355,14 +347,15 @@ window.markAsNoIssues = function() {
   const actionEl = document.getElementById('injury-action-status');
   if (actionEl) actionEl.value = 'Cleared';
   const notesEl = document.getElementById('injury-symptom-notes');
-  if (notesEl) notesEl.value = 'No issues reported. 100% healthy.';
+  if (notesEl) notesEl.value = '';
 };
 
+// Updates the live pain score label in the injury modal
 window.updatePainScoreDisplay = function(val) {
   const display = document.getElementById('pain-score-display');
   if (!display) return;
-  const num = parseInt(val, 10);
-  let label = 'Mild';
+  const num = parseInt(val, 10) || 0;
+  let label = 'None';
   if (num === 0) label = 'None';
   else if (num <= 3) label = 'Mild';
   else if (num <= 6) label = 'Moderate';
@@ -370,102 +363,176 @@ window.updatePainScoreDisplay = function(val) {
   display.textContent = `${num} / 10 — ${label}`;
 };
 
-window.saveInjuryReport = function() {
+// Persists injury fields via PUT /api/daily-logs and re-renders that day's badge
+window.saveInjuryReport = async function() {
+  const areaEl = document.getElementById('injury-problem-area');
+  const sideEl = document.getElementById('injury-side-location');
+  const painSlider = document.getElementById('injury-pain-slider');
+  const actionEl = document.getElementById('injury-action-status');
+  const notesEl = document.getElementById('injury-symptom-notes');
+
+  const updates = {
+    injuryArea: areaEl ? areaEl.value : 'None',
+    injurySide: sideEl ? sideEl.value : 'Bilateral',
+    injuryPainLevel: painSlider ? parseInt(painSlider.value, 10) || 0 : 0,
+    injuryAction: actionEl ? actionEl.value : 'Cleared',
+    injuryNotes: notesEl ? notesEl.value.trim() : ''
+  };
+
+  await updateDailyLogField(currentInjuryDateIso, updates);
+  renderInjuryCell(currentInjuryDateIso);
   window.closeInjuryModal();
 };
 
+// Flushes any pending debounced comments and refreshes summary totals
+window.saveWeekLog = async function() {
+  const pendingSaves = [];
+  Object.keys(commentDebounceTimers).forEach(dateIso => {
+    clearTimeout(commentDebounceTimers[dateIso]);
+    delete commentDebounceTimers[dateIso];
+    const textarea = document.querySelector(`textarea[data-date="${dateIso}"][data-field="dailyComment"]`);
+    if (textarea) {
+      pendingSaves.push(updateDailyLogField(dateIso, { dailyComment: textarea.value }));
+    }
+  });
+
+  if (pendingSaves.length > 0) {
+    await Promise.all(pendingSaves);
+  }
+  await refreshSummary();
+
+  const statusEl = document.getElementById('week-save-status');
+  if (statusEl) {
+    statusEl.textContent = 'All changes saved to database';
+    setTimeout(() => {
+      if (statusEl.textContent === 'All changes saved to database') {
+        statusEl.textContent = '';
+      }
+    }, 2500);
+  }
+};
+
 // ==========================================
-// 3. CORE LOGIC: FETCH & RENDER RUNS & SUMMARY
+// 3. CORE DATA SYNC: RUNS & DAILY LOGS
 // ==========================================
 
-async function fetchAndRenderRuns() {
+// Fetches runs, daily logs, and summary totals from the Java backend
+async function fetchAndRenderAll() {
   try {
-    const runsRes = await fetch('/api/runs');
+    const query = `athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${WEEK_START}&endDate=${WEEK_END}`;
+    const [runsRes, logsRes] = await Promise.all([
+      fetch(`/api/runs?${query}`),
+      fetch(`/api/daily-logs?${query}`)
+    ]);
+
     if (!runsRes.ok) {
       throw new Error(`GET /api/runs failed: ${runsRes.status}`);
     }
-    const runs = await runsRes.json();
+    if (!logsRes.ok) {
+      throw new Error(`GET /api/daily-logs failed: ${logsRes.status}`);
+    }
 
-    if (!runs || runs.length === 0) {
+    const runs = await runsRes.json();
+    const logs = await logsRes.json();
+
+    if ((!runs || runs.length === 0) && (!logs || logs.length === 0) && !hasAttemptedInitialSeed) {
+      hasAttemptedInitialSeed = true;
       await seedInitialWeekData();
       return;
     }
 
-    cachedRuns = runs;
-    renderRuns(cachedRuns);
+    cachedRuns = runs || [];
+    dailyLogsByDate = {};
+    (logs || []).forEach(log => {
+      if (log.logDate) {
+        dailyLogsByDate[log.logDate] = log;
+      }
+    });
 
-    // Fetch Java-calculated weekly statistics
-    const summaryRes = await fetch('/api/runs/summary?startDate=2026-08-24&endDate=2026-08-30&goal=55');
-    if (summaryRes.ok) {
-      const summary = await summaryRes.json();
-      renderWeeklySummary(summary);
-    }
+    renderRuns(cachedRuns);
+    renderDailyLogs();
+    await refreshSummary();
   } catch (err) {
-    console.error('Error fetching runs or summary:', err);
+    console.error('Error syncing week data:', err);
   }
 }
 
+// Fetches computed weekly stats and footer totals from Java
+async function refreshSummary() {
+  try {
+    const summaryUrl = `/api/runs/summary?athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${WEEK_START}&endDate=${WEEK_END}&goal=${WEEK_GOAL}`;
+    const res = await fetch(summaryUrl);
+    if (res.ok) {
+      const summary = await res.json();
+      renderWeeklySummary(summary);
+    }
+  } catch (err) {
+    console.error('Error refreshing weekly summary:', err);
+  }
+}
+
+// Seeds initial Week 1 runs once when database has no entries
 async function seedInitialWeekData() {
   const initialRuns = [
     {
-      athleteName: "Carter",
-      runDate: "2026-08-24",
-      sessionSlot: "Run 1",
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-08-24',
+      sessionSlot: 'Run 1',
       mileage: 8.14,
-      pace: "6:45",
-      totalTime: "54:56",
-      workoutType: "Normal Run",
-      notes: "Aerobic threshold kick-off. Felt springy and controlled throughout the initial base loop."
+      pace: '6:45',
+      totalTime: '54:56',
+      workoutType: 'Normal Run',
+      shoe: 'Nike Vomero'
     },
     {
-      athleteName: "Carter",
-      runDate: "2026-08-25",
-      sessionSlot: "Run 1",
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-08-25',
+      sessionSlot: 'Run 1',
       mileage: 12.00,
-      pace: "6:40",
-      totalTime: "1:20:00",
-      workoutType: "Long Run",
-      notes: "Long Sunday continuous 12-miler. Rhythm felt clean, smooth turnover over rolling hills."
+      pace: '6:40',
+      totalTime: '1:20:00',
+      workoutType: 'Long Run',
+      shoe: 'Nike Vomero'
     },
     {
-      athleteName: "Carter",
-      runDate: "2026-08-26",
-      sessionSlot: "Run 1",
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-08-26',
+      sessionSlot: 'Run 1',
       mileage: 9.33,
-      pace: "6:50",
-      totalTime: "1:03:52",
-      workoutType: "Normal Run",
-      notes: "Steady 9.33 miles. Legs recovered well from long run after good 8hr sleep."
+      pace: '6:50',
+      totalTime: '1:03:52',
+      workoutType: 'Normal Run',
+      shoe: 'Adidas Adistar'
     },
     {
-      athleteName: "Carter",
-      runDate: "2026-08-27",
-      sessionSlot: "Run 1",
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-08-27',
+      sessionSlot: 'Run 1',
       mileage: 7.00,
-      pace: "6:42",
-      totalTime: "46:54",
-      workoutType: "Normal Run",
-      notes: "Midweek 7-mile maintenance. Shorter sleep last night; hydrated heavily throughout day."
+      pace: '6:42',
+      totalTime: '46:54',
+      workoutType: 'Normal Run',
+      shoe: 'Adidas Adistar'
     },
     {
-      athleteName: "Carter",
-      runDate: "2026-08-28",
-      sessionSlot: "Run 1",
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-08-28',
+      sessionSlot: 'Run 1',
       mileage: 7.84,
-      pace: "6:38",
-      totalTime: "52:00",
-      workoutType: "Normal Run",
-      notes: "7.84 miles with hurdle mobility work afterwards. Hamstrings opened up well."
+      pace: '6:38',
+      totalTime: '52:00',
+      workoutType: 'Normal Run',
+      shoe: 'Nike Vomero'
     },
     {
-      athleteName: "Carter",
-      runDate: "2026-08-29",
-      sessionSlot: "Run 1",
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-08-29',
+      sessionSlot: 'Run 1',
       mileage: 11.51,
-      pace: "6:44",
-      totalTime: "1:17:30",
-      workoutType: "Workout",
-      notes: "Effort basically turns it into about 12.5 for sure. Strong hilly segment."
+      pace: '6:44',
+      totalTime: '1:17:30',
+      workoutType: 'Workout',
+      shoe: 'Adidas Adistar'
     }
   ];
 
@@ -477,31 +544,82 @@ async function seedInitialWeekData() {
         body: JSON.stringify(run)
       });
     }
-    const res = await fetch('/api/runs');
-    cachedRuns = await res.json();
-    renderRuns(cachedRuns);
-
-    const summaryRes = await fetch('/api/runs/summary?startDate=2026-08-24&endDate=2026-08-30&goal=55');
-    if (summaryRes.ok) {
-      const summary = await summaryRes.json();
-      renderWeeklySummary(summary);
-    }
+    await fetchAndRenderAll();
   } catch (err) {
     console.error('Failed to seed initial week runs:', err);
   }
 }
 
+// ==========================================
+// 4. DAILY LOG MERGE & PERSISTENCE
+// ==========================================
+
+// Returns existing cached DailyLog for dateIso or a clean default object
+function getOrInitDailyLog(dateIso) {
+  if (dailyLogsByDate[dateIso]) {
+    return { ...dailyLogsByDate[dateIso] };
+  }
+  return {
+    athleteName: CURRENT_ATHLETE,
+    logDate: dateIso,
+    dailyComment: '',
+    sleepHours: null,
+    ptDone: false,
+    coreDone: false,
+    liftDone: false,
+    crossTrainDone: false,
+    crossTrainType: 'None',
+    crossTrainMinutes: 0.0,
+    crossTrain2Done: false,
+    crossTrain2Type: 'None',
+    crossTrain2Minutes: 0.0,
+    injuryArea: 'None',
+    injurySide: 'Bilateral',
+    injuryPainLevel: 0,
+    injuryAction: 'Cleared',
+    injuryNotes: ''
+  };
+}
+
+// Merges updates into that date's DailyLog before sending PUT /api/daily-logs
+async function updateDailyLogField(dateIso, updates) {
+  const merged = {
+    ...getOrInitDailyLog(dateIso),
+    ...updates,
+    athleteName: CURRENT_ATHLETE,
+    logDate: dateIso
+  };
+  dailyLogsByDate[dateIso] = merged;
+
+  try {
+    const res = await fetch('/api/daily-logs', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(merged)
+    });
+    if (!res.ok) {
+      throw new Error(`PUT /api/daily-logs failed: ${res.status}`);
+    }
+    const saved = await res.json();
+    dailyLogsByDate[dateIso] = { ...dailyLogsByDate[dateIso], id: saved.id };
+    await refreshSummary();
+    return saved;
+  } catch (err) {
+    console.error('Failed to save daily log:', err);
+  }
+}
+
+// ==========================================
+// 5. DOM RENDERING: RUNS, DAILY LOGS & FOOTER
+// ==========================================
+
+// Renders run details and shoe names into Run 1 and Run 2 cells without touching Daily Comments
 function renderRuns(runs) {
   WEEK_DATES.forEach(dateStr => {
-    const shortDate = formatIsoToShort(dateStr);
-    const [month, day] = shortDate.split('/');
-    const slot1Id = `slot-${month}-${day}-1`;
-    const slot2Id = `slot-${month}-${day}-2`;
-    const commentId = `comment-${month}-${day}`;
-
-    const slot1El = document.getElementById(slot1Id);
-    const slot2El = document.getElementById(slot2Id);
-    const commentEl = document.getElementById(commentId);
+    const slot1El = document.querySelector(`[data-date="${dateStr}"][data-slot="Run 1"][data-field="runDetails"]`);
+    const slot2El = document.querySelector(`[data-date="${dateStr}"][data-slot="Run 2"][data-field="runDetails"]`);
+    const shoe1El = document.querySelector(`[data-date="${dateStr}"][data-slot="Run 1"][data-field="shoe"]`);
+    const shoe2El = document.querySelector(`[data-date="${dateStr}"][data-slot="Run 2"][data-field="shoe"]`);
 
     const dayRuns = runs.filter(r => r.runDate === dateStr);
     const slot1Runs = dayRuns.filter(r => isSlot1(r.sessionSlot));
@@ -515,26 +633,249 @@ function renderRuns(runs) {
     });
 
     if (slot1El) {
-      if (slot1Runs.length > 0) {
-        slot1El.innerHTML = slot1Runs.map(run => createRunCardHtml(run)).join('');
-      } else {
-        slot1El.innerHTML = createEmptySlotHtml(dateStr, 'Run 1');
-      }
+      slot1El.innerHTML = slot1Runs.length > 0
+        ? slot1Runs.map(run => createRunCardHtml(run)).join('')
+        : createEmptySlotHtml(dateStr, 'Run 1');
     }
 
     if (slot2El) {
-      if (slot2Runs.length > 0) {
-        slot2El.innerHTML = slot2Runs.map(run => createRunCardHtml(run)).join('');
+      slot2El.innerHTML = slot2Runs.length > 0
+        ? slot2Runs.map(run => createRunCardHtml(run)).join('')
+        : createEmptySlotHtml(dateStr, 'Run 2');
+    }
+
+    if (shoe1El) {
+      const shoes = slot1Runs.map(r => r.shoe).filter(s => s && s.trim());
+      shoe1El.textContent = shoes.length > 0 ? shoes.join(' / ') : '—';
+      shoe1El.className = shoes.length > 0
+        ? 'py-1.5 px-3 border-r border-[#DCDCD6] text-[11px] font-medium text-[#080808]'
+        : 'py-1.5 px-3 border-r border-[#DCDCD6] text-[10px] font-geist text-[#8A8A85]';
+    }
+
+    if (shoe2El) {
+      const shoes = slot2Runs.map(r => r.shoe).filter(s => s && s.trim());
+      shoe2El.textContent = shoes.length > 0 ? shoes.join(' / ') : '—';
+      shoe2El.className = shoes.length > 0
+        ? 'py-1.5 px-3 border-r border-[#DCDCD6] text-[11px] font-medium text-[#080808]'
+        : 'py-1.5 px-3 border-r border-[#DCDCD6] text-[10px] font-geist text-[#8A8A85]';
+    }
+  });
+}
+
+// Populates all daily log fields strictly from GET /api/daily-logs
+function renderDailyLogs() {
+  WEEK_DATES.forEach(dateStr => {
+    const log = getOrInitDailyLog(dateStr);
+
+    const commentEl = document.querySelector(`[data-date="${dateStr}"][data-field="dailyComment"]`);
+    if (commentEl && document.activeElement !== commentEl) {
+      commentEl.value = log.dailyComment || '';
+    }
+
+    const sleepEl = document.querySelector(`[data-date="${dateStr}"][data-field="sleepHours"]`);
+    if (sleepEl && document.activeElement !== sleepEl) {
+      sleepEl.value = log.sleepHours != null ? log.sleepHours : '';
+    }
+    applySleepPillStyle(dateStr, log.sleepHours);
+
+    const ptEl = document.querySelector(`[data-date="${dateStr}"][data-field="ptDone"]`);
+    if (ptEl) ptEl.checked = Boolean(log.ptDone);
+
+    const coreEl = document.querySelector(`[data-date="${dateStr}"][data-field="coreDone"]`);
+    if (coreEl) coreEl.checked = Boolean(log.coreDone);
+
+    const liftEl = document.querySelector(`[data-date="${dateStr}"][data-field="liftDone"]`);
+    if (liftEl) liftEl.checked = Boolean(log.liftDone);
+
+    const xt1DoneEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrainDone"]`);
+    if (xt1DoneEl) xt1DoneEl.checked = Boolean(log.crossTrainDone);
+
+    const xt1TypeEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrainType"]`);
+    if (xt1TypeEl) xt1TypeEl.value = log.crossTrainType || 'None';
+
+    const xt1MinEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrainMinutes"]`);
+    if (xt1MinEl && document.activeElement !== xt1MinEl) {
+      xt1MinEl.value = log.crossTrainMinutes != null ? log.crossTrainMinutes : 0;
+    }
+
+    const xt2DoneEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrain2Done"]`);
+    if (xt2DoneEl) xt2DoneEl.checked = Boolean(log.crossTrain2Done);
+
+    const xt2TypeEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrain2Type"]`);
+    if (xt2TypeEl) xt2TypeEl.value = log.crossTrain2Type || 'None';
+
+    const xt2MinEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrain2Minutes"]`);
+    if (xt2MinEl && document.activeElement !== xt2MinEl) {
+      xt2MinEl.value = log.crossTrain2Minutes != null ? log.crossTrain2Minutes : 0;
+    }
+
+    renderInjuryCell(dateStr);
+  });
+}
+
+// Renders a day's Injury Report badge and + Details button
+function renderInjuryCell(dateIso) {
+  const cellEl = document.querySelector(`[data-date="${dateIso}"][data-field="injuryReport"]`);
+  if (!cellEl) return;
+
+  const log = getOrInitDailyLog(dateIso);
+  const pain = log.injuryPainLevel != null ? Number(log.injuryPainLevel) : 0;
+  const area = (log.injuryArea || 'None').trim();
+  const hasIssue = pain > 0 || (area !== '' && area.toLowerCase() !== 'none');
+
+  if (!hasIssue) {
+    cellEl.innerHTML = `
+      <div class="flex flex-col items-center justify-center gap-1.5">
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-geist font-medium text-[#16A34A] bg-[#FEFEFD] border border-[#DCDCD6] shadow-sm cursor-pointer"
+              onclick="openInjuryModal('${dateIso}')">
+          <span class="material-symbols-outlined text-[13px] text-[#16A34A]">check_circle</span> No Issues
+        </span>
+        <button type="button" onclick="openInjuryModal('${dateIso}')"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-geist font-medium text-[#154ECD] bg-[#EEF3FD] hover:bg-[#EEF3FD]/80 border border-[#D7E3FC] transition-colors cursor-pointer">
+          <span class="material-symbols-outlined text-[12px]">edit_note</span> + Details
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  const label = pain >= 7 ? 'Severe' : pain >= 4 ? 'Moderate' : 'Mild';
+  const safeArea = escapeHtml(area && area.toLowerCase() !== 'none' ? area : 'Discomfort');
+  cellEl.innerHTML = `
+    <div class="flex flex-col items-center justify-center gap-1.5">
+      <div class="inline-flex flex-col items-center gap-0.5 cursor-pointer" onclick="openInjuryModal('${dateIso}')">
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-geist font-semibold text-[#BA1A1A] bg-[#FEE2E2] border border-[#FCA5A5]">
+          <span class="material-symbols-outlined text-[12px] text-[#BA1A1A]">warning</span> ${safeArea}
+        </span>
+        <span class="text-[9px] font-mono text-[#70706B]">${label} (${pain}/10)</span>
+      </div>
+      <button type="button" onclick="openInjuryModal('${dateIso}')"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-geist font-medium text-[#154ECD] bg-[#EEF3FD] hover:bg-[#EEF3FD]/80 border border-[#D7E3FC] transition-colors cursor-pointer">
+        <span class="material-symbols-outlined text-[12px]">edit_note</span> + Details
+      </button>
+    </div>
+  `;
+}
+
+// Updates banner, chart bars, and all Week 1 footer totals from WeeklySummary JSON
+function renderWeeklySummary(summary) {
+  if (!summary) return;
+
+  const totalMiles = Number(summary.totalMileage || 0);
+  const avgPaceStr = summary.averagePace || '--:--';
+
+  const bannerEl = document.getElementById('weekly-total-banner');
+  if (bannerEl) bannerEl.textContent = `${totalMiles.toFixed(2)} mi`;
+
+  const goalDiffEl = document.getElementById('weekly-goal-diff');
+  if (goalDiffEl) {
+    const diff = totalMiles - WEEK_GOAL;
+    if (diff >= 0) {
+      goalDiffEl.textContent = `+${diff.toFixed(2)} mi over goal`;
+      goalDiffEl.className = 'px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]';
+    } else {
+      goalDiffEl.textContent = `${Math.abs(diff).toFixed(2)} mi to goal`;
+      goalDiffEl.className = 'px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-[#FAFAF8] text-[#70706B] border border-[#DCDCD6]';
+    }
+  }
+
+  const telemetryTotalEl = document.getElementById('weekly-total-telemetry');
+  if (telemetryTotalEl) telemetryTotalEl.textContent = `${totalMiles.toFixed(2)} mi Total`;
+
+  const telemetryPaceEl = document.getElementById('weekly-avg-pace-telemetry');
+  if (telemetryPaceEl) telemetryPaceEl.textContent = `${avgPaceStr}/mi`;
+
+  // Footer cells
+  const sleepFooter = document.getElementById('weekly-sleep-footer');
+  if (sleepFooter) sleepFooter.textContent = `${Number(summary.totalSleepHours || 0).toFixed(1)}h Tot`;
+
+  const ptFooter = document.getElementById('weekly-pt-footer');
+  if (ptFooter) ptFooter.textContent = `${summary.ptCount || 0}/7`;
+
+  const coreFooter = document.getElementById('weekly-core-footer');
+  if (coreFooter) coreFooter.textContent = `${summary.coreCount || 0}/7`;
+
+  const liftFooter = document.getElementById('weekly-lift-footer');
+  if (liftFooter) liftFooter.textContent = `${summary.liftCount || 0}/7`;
+
+  const footerValEl = document.getElementById('weekly-total-footer-val');
+  if (footerValEl) footerValEl.textContent = `${totalMiles.toFixed(2)} mi`;
+
+  const footerPaceEl = document.getElementById('weekly-avg-pace-footer');
+  if (footerPaceEl) footerPaceEl.textContent = `avg ${avgPaceStr}/mi`;
+
+  const shoeFooter = document.getElementById('weekly-shoe-footer');
+  if (shoeFooter) {
+    const entries = Object.entries(summary.shoeMileageTotals || {});
+    shoeFooter.textContent = entries.length > 0
+      ? entries.map(([name, mi]) => `${name}: ${Number(mi).toFixed(1)}`).join(', ')
+      : '—';
+  }
+
+  const xtMins = Number(summary.totalCrossTrainMinutes || 0);
+  const xtTypeFooter = document.getElementById('weekly-xt-type-footer');
+  if (xtTypeFooter) xtTypeFooter.textContent = xtMins > 0 ? 'Active' : 'None';
+
+  const xtMinFooter = document.getElementById('weekly-xt-minutes-footer');
+  if (xtMinFooter) xtMinFooter.textContent = `${xtMins.toFixed(1)} min`;
+
+  const clearedFooter = document.getElementById('weekly-cleared-footer');
+  if (clearedFooter) {
+    const cleared = summary.clearedDaysCount != null ? summary.clearedDaysCount : 7;
+    clearedFooter.innerHTML = `<span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[12px] text-[#16A34A]">verified</span> ${cleared}/7 Clr</span>`;
+  }
+
+  // Bar chart
+  const dailyTotals = summary.dailyTotals || {};
+  const dailyValues = Object.values(dailyTotals);
+  const maxDayMiles = dailyValues.length > 0 ? Math.max(...dailyValues, 12.0) : 12.0;
+
+  WEEK_DATES.forEach(dateStr => {
+    const short = formatIsoToShort(dateStr);
+    const [m, d] = short.split('/');
+    const valEl = document.getElementById(`chart-val-${m}-${d}`);
+    const barEl = document.getElementById(`chart-bar-${m}-${d}`);
+
+    const dayMiles = Number(dailyTotals[dateStr] || 0);
+
+    if (valEl) {
+      valEl.textContent = dayMiles.toFixed(2);
+      if (dayMiles >= 11) {
+        valEl.className = 'text-[9px] text-[#154ECD] font-bold';
+      } else if (dayMiles > 0) {
+        valEl.className = 'text-[9px] text-[#70706B]';
       } else {
-        slot2El.innerHTML = createEmptySlotHtml(dateStr, 'Run 2');
+        valEl.className = 'text-[9px] text-[#8A8A85]';
       }
     }
 
-    if (commentEl) {
-      const activeNotes = dayRuns.map(r => r.notes).filter(Boolean).join(' | ');
-      commentEl.textContent = activeNotes || '—';
+    if (barEl) {
+      if (dayMiles > 0) {
+        const heightPx = Math.max(12, Math.round((dayMiles / maxDayMiles) * 96));
+        barEl.style.height = `${heightPx}px`;
+        barEl.className = 'w-full max-w-[24px] rounded-t bg-[#154ECD]';
+      } else {
+        barEl.style.height = '8px';
+        barEl.className = 'w-full max-w-[24px] rounded-t bg-[#F0F0EC] border border-dashed border-[#DCDCD6]';
+      }
     }
   });
+}
+
+function applySleepPillStyle(dateIso, sleepHours) {
+  const pill = document.querySelector(`[data-date="${dateIso}"][data-field="sleepPill"]`);
+  if (!pill) return;
+
+  const base = 'inline-flex items-center justify-center px-2 py-0.5 rounded-full transition-colors';
+  if (sleepHours != null && !isNaN(sleepHours) && sleepHours >= 8) {
+    pill.className = `${base} bg-[#16A34A] text-white`;
+  } else if (sleepHours != null && !isNaN(sleepHours) && sleepHours > 0 && sleepHours < 6.5) {
+    pill.className = `${base} bg-[#DC2626] text-white`;
+  } else if (sleepHours != null && !isNaN(sleepHours) && sleepHours > 0) {
+    pill.className = `${base} bg-[#154ECD] text-white`;
+  } else {
+    pill.className = `${base} bg-[#FAFAF8] text-[#70706B] border border-[#DCDCD6]`;
+  }
 }
 
 function isSlot1(slot) {
@@ -551,8 +892,8 @@ function isSlot2(slot) {
 
 function createRunCardHtml(run) {
   const milesDisplay = Number(run.mileage || 0).toFixed(2);
-  const paceDisplay = run.pace ? `${run.pace}/mi` : '—';
-  const timeDisplay = run.totalTime ? `• ${run.totalTime}` : '';
+  const paceDisplay = run.pace ? `${escapeHtml(run.pace)}/mi` : '—';
+  const timeDisplay = run.totalTime ? `• ${escapeHtml(run.totalTime)}` : '';
 
   return `
     <div class="group flex items-center justify-between p-1.5 -m-1.5 rounded hover:bg-[#EEF3FD]/70 cursor-pointer transition-colors border border-transparent hover:border-[#D7E3FC] mb-1"
@@ -581,85 +922,74 @@ function createEmptySlotHtml(dateStr, slotName) {
 }
 
 // ==========================================
-// 4. RENDER WEEKLY SUMMARY (FROM JAVA BACKEND)
+// 6. EVENT WIRING & HELPER UTILITIES
 // ==========================================
 
-/**
- * Updates DOM telemetry, KPI cards, and day-by-day distribution chart
- * directly from the Java-calculated WeeklySummary DTO.
- */
-function renderWeeklySummary(summary) {
-  if (!summary) return;
+// Wires delegated listeners for inline comments, sleep, checkboxes, and cross-training controls
+function initTableEventListeners() {
+  document.addEventListener('input', event => {
+    const target = event.target;
+    if (!target || !target.dataset) return;
+    const { date, field } = target.dataset;
+    if (!date || field !== 'dailyComment') return;
 
-  const totalMiles = Number(summary.totalMileage || 0);
-  const avgPaceStr = summary.averagePace || '--:--';
+    clearTimeout(commentDebounceTimers[date]);
+    commentDebounceTimers[date] = setTimeout(() => {
+      delete commentDebounceTimers[date];
+      updateDailyLogField(date, { dailyComment: target.value });
+    }, 600);
+  });
 
-  const bannerEl = document.getElementById('weekly-total-banner');
-  if (bannerEl) bannerEl.textContent = `${totalMiles.toFixed(2)} mi`;
+  document.addEventListener('focusout', event => {
+    const target = event.target;
+    if (!target || !target.dataset) return;
+    const { date, field } = target.dataset;
+    if (!date || field !== 'dailyComment') return;
 
-  const goalDiffEl = document.getElementById('weekly-goal-diff');
-  if (goalDiffEl) {
-    const diff = totalMiles - 55.00;
-    if (diff >= 0) {
-      goalDiffEl.textContent = `+${diff.toFixed(2)} mi over goal`;
-      goalDiffEl.className = "px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]";
-    } else {
-      goalDiffEl.textContent = `${Math.abs(diff).toFixed(2)} mi to goal`;
-      goalDiffEl.className = "px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-[#FAFAF8] text-[#70706B] border border-[#DCDCD6]";
-    }
-  }
-
-  const telemetryTotalEl = document.getElementById('weekly-total-telemetry');
-  if (telemetryTotalEl) telemetryTotalEl.textContent = `${totalMiles.toFixed(2)} mi Total`;
-
-  const telemetryPaceEl = document.getElementById('weekly-avg-pace-telemetry');
-  if (telemetryPaceEl) telemetryPaceEl.textContent = `${avgPaceStr}/mi`;
-
-  const footerValEl = document.getElementById('weekly-total-footer-val');
-  if (footerValEl) footerValEl.textContent = `${totalMiles.toFixed(2)} mi`;
-
-  const footerPaceEl = document.getElementById('weekly-avg-pace-footer');
-  if (footerPaceEl) footerPaceEl.textContent = `avg ${avgPaceStr}/mi`;
-
-  const dailyTotals = summary.dailyTotals || {};
-  const dailyValues = Object.values(dailyTotals);
-  const maxDayMiles = dailyValues.length > 0 ? Math.max(...dailyValues, 12.0) : 12.0;
-
-  WEEK_DATES.forEach(dateStr => {
-    const short = formatIsoToShort(dateStr);
-    const [m, d] = short.split('/');
-    const valEl = document.getElementById(`chart-val-${m}-${d}`);
-    const barEl = document.getElementById(`chart-bar-${m}-${d}`);
-
-    const dayMiles = Number(dailyTotals[dateStr] || 0);
-
-    if (valEl) {
-      valEl.textContent = dayMiles.toFixed(2);
-      if (dayMiles >= 11) {
-        valEl.className = "text-[9px] text-[#154ECD] font-bold";
-      } else if (dayMiles > 0) {
-        valEl.className = "text-[9px] text-[#70706B]";
-      } else {
-        valEl.className = "text-[9px] text-[#8A8A85]";
-      }
+    const hadPending = Boolean(commentDebounceTimers[date]);
+    if (hadPending) {
+      clearTimeout(commentDebounceTimers[date]);
+      delete commentDebounceTimers[date];
     }
 
-    if (barEl) {
-      if (dayMiles > 0) {
-        const heightPx = Math.max(12, Math.round((dayMiles / maxDayMiles) * 96));
-        barEl.style.height = `${heightPx}px`;
-        barEl.className = "w-full max-w-[24px] rounded-t bg-[#154ECD]";
-      } else {
-        barEl.style.height = `8px`;
-        barEl.className = "w-full max-w-[24px] rounded-t bg-[#F0F0EC] border border-dashed border-[#DCDCD6]";
-      }
+    const savedVal = dailyLogsByDate[date] && dailyLogsByDate[date].dailyComment
+      ? dailyLogsByDate[date].dailyComment
+      : '';
+    if (hadPending || target.value !== savedVal) {
+      updateDailyLogField(date, { dailyComment: target.value });
+    }
+  });
+
+  document.addEventListener('change', event => {
+    const target = event.target;
+    if (!target || !target.dataset) return;
+    const { date, field } = target.dataset;
+    if (!date || !field) return;
+
+    if (field === 'sleepHours') {
+      const raw = target.value.trim();
+      const val = raw === '' ? null : parseFloat(raw);
+      const hours = val != null && !isNaN(val) ? val : null;
+      applySleepPillStyle(date, hours);
+      updateDailyLogField(date, { sleepHours: hours });
+    } else if (
+      field === 'ptDone' ||
+      field === 'coreDone' ||
+      field === 'liftDone' ||
+      field === 'crossTrainDone' ||
+      field === 'crossTrain2Done'
+    ) {
+      updateDailyLogField(date, { [field]: target.checked });
+    } else if (field === 'crossTrainType' || field === 'crossTrain2Type') {
+      updateDailyLogField(date, { [field]: target.value });
+    } else if (field === 'crossTrainMinutes' || field === 'crossTrain2Minutes') {
+      const parsed = parseFloat(target.value);
+      const mins = !isNaN(parsed) && parsed >= 0 ? parsed : 0.0;
+      target.value = mins;
+      updateDailyLogField(date, { [field]: mins });
     }
   });
 }
-
-// ==========================================
-// 5. HELPER UTILITIES
-// ==========================================
 
 function showModalDialog() {
   const modalWrapper = document.getElementById('run-edit-modal-wrapper');
@@ -673,7 +1003,7 @@ function showModalDialog() {
 }
 
 function normalizeDateToIso(dateStr) {
-  if (!dateStr) return '2026-08-24';
+  if (!dateStr) return WEEK_START;
   const str = String(dateStr).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
     return str;
@@ -689,7 +1019,7 @@ function normalizeDateToIso(dateStr) {
     const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2];
     return `${y}-${m}-${d}`;
   }
-  return '2026-08-24';
+  return WEEK_START;
 }
 
 function formatIsoToShort(isoStr) {
@@ -701,6 +1031,15 @@ function formatIsoToShort(isoStr) {
     return `${m}/${d}`;
   }
   return isoStr;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function initDrawerObserver() {
@@ -737,7 +1076,8 @@ function initKeyboardEscape() {
 function initApp() {
   initDrawerObserver();
   initKeyboardEscape();
-  fetchAndRenderRuns();
+  initTableEventListeners();
+  fetchAndRenderAll();
 }
 
 // Auto-run when DOM is ready

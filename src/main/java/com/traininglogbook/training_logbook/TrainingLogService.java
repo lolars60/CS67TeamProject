@@ -1,26 +1,46 @@
 package com.traininglogbook.training_logbook;
 
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
-// Handles weekly stats math and the 3-way pace/mileage/time calcuations
+// Handles weekly stats math and the 3-way pace/mileage/time calculations
 @Service
 public class TrainingLogService {
 
     private final RunEntryRepository runEntryRepository;
+    private final DailyLogRepository dailyLogRepository;
 
-    // Injects the repository so this service can pull runs from H2
-    public TrainingLogService(RunEntryRepository runEntryRepository) {
+    // Injects repositories so this service can pull runs and daily logs from H2
+    public TrainingLogService(RunEntryRepository runEntryRepository, DailyLogRepository dailyLogRepository) {
         this.runEntryRepository = runEntryRepository;
+        this.dailyLogRepository = dailyLogRepository;
     }
 
-    // Sums weekly mileage, AM/PM counts, longest run, weighted average pace, and daily chart totals
+    // Computes weekly summary across all athletes for a date range
     public WeeklySummary calculateWeeklySummary(LocalDate startDate, LocalDate endDate, double weeklyGoal) {
-        List<RunEntry> runs = runEntryRepository.findByRunDateBetween(startDate, endDate);
+        return calculateWeeklySummary(null, startDate, endDate, weeklyGoal);
+    }
+
+    // Sums weekly mileage, pace, shoe totals, and daily log totals (filtered by athleteName if provided)
+    public WeeklySummary calculateWeeklySummary(
+            String athleteName,
+            LocalDate startDate,
+            LocalDate endDate,
+            double weeklyGoal) {
+
+        boolean hasAthlete = athleteName != null && !athleteName.isBlank();
+        List<RunEntry> runs = hasAthlete
+                ? runEntryRepository.findByAthleteNameAndRunDateBetween(athleteName, startDate, endDate)
+                : runEntryRepository.findByRunDateBetween(startDate, endDate);
+
+        List<DailyLog> dailyLogs = hasAthlete
+                ? dailyLogRepository.findByAthleteNameAndLogDateBetween(athleteName, startDate, endDate)
+                : dailyLogRepository.findByLogDateBetween(startDate, endDate);
 
         double totalMileage = 0.0;
         int sessionCount = runs.size();
@@ -38,6 +58,8 @@ public class TrainingLogService {
             dailyTotals.put(current.toString(), 0.0);
             current = current.plusDays(1);
         }
+
+        Map<String, Double> shoeMileageTotals = new LinkedHashMap<>();
 
         for (RunEntry run : runs) {
             double miles = run.getMileage() != null ? run.getMileage() : 0.0;
@@ -60,6 +82,13 @@ public class TrainingLogService {
                 if (dailyTotals.containsKey(dateKey)) {
                     dailyTotals.put(dateKey, roundTwoDecimals(dailyTotals.get(dateKey) + miles));
                 }
+            }
+
+            // Sum mileage per non-blank shoe name
+            if (run.getShoe() != null && !run.getShoe().isBlank()) {
+                String shoeName = run.getShoe().trim();
+                double currentShoeMiles = shoeMileageTotals.getOrDefault(shoeName, 0.0);
+                shoeMileageTotals.put(shoeName, roundTwoDecimals(currentShoeMiles + miles));
             }
 
             // Resolve duration in seconds (from totalTime or from mileage * pace)
@@ -111,7 +140,47 @@ public class TrainingLogService {
             goalPercentage = Math.min(100, Math.max(0, goalPercentage));
         }
 
-        return new WeeklySummary(
+        // Aggregate daily log totals (sleep, habits, cross-training, cleared injury days)
+        double totalSleepHours = 0.0;
+        int ptCount = 0;
+        int coreCount = 0;
+        int liftCount = 0;
+        double totalCrossTrainMinutes = 0.0;
+        int injuredDaysCount = 0;
+
+        for (DailyLog log : dailyLogs) {
+            if (log.getSleepHours() != null) {
+                totalSleepHours += log.getSleepHours();
+            }
+            if (log.isPtDone()) {
+                ptCount++;
+            }
+            if (log.isCoreDone()) {
+                coreCount++;
+            }
+            if (log.isLiftDone()) {
+                liftCount++;
+            }
+            if (log.getCrossTrainMinutes() != null) {
+                totalCrossTrainMinutes += log.getCrossTrainMinutes();
+            }
+            if (log.getCrossTrain2Minutes() != null) {
+                totalCrossTrainMinutes += log.getCrossTrain2Minutes();
+            }
+
+            boolean hasPain = log.getInjuryPainLevel() != null && log.getInjuryPainLevel() > 0;
+            boolean hasArea = log.getInjuryArea() != null
+                    && !log.getInjuryArea().isBlank()
+                    && !log.getInjuryArea().equalsIgnoreCase("None");
+            if (hasPain || hasArea) {
+                injuredDaysCount++;
+            }
+        }
+
+        int totalDaysInRange = (int) ChronoUnit.DAYS.between(startDate, endDate) + 1;
+        int clearedDaysCount = Math.max(0, totalDaysInRange - injuredDaysCount);
+
+        WeeklySummary summary = new WeeklySummary(
                 roundTwoDecimals(totalMileage),
                 sessionCount,
                 amCount,
@@ -122,6 +191,14 @@ public class TrainingLogService {
                 goalPercentage,
                 dailyTotals
         );
+        summary.setTotalSleepHours(roundTwoDecimals(totalSleepHours));
+        summary.setPtCount(ptCount);
+        summary.setCoreCount(coreCount);
+        summary.setLiftCount(liftCount);
+        summary.setTotalCrossTrainMinutes(roundTwoDecimals(totalCrossTrainMinutes));
+        summary.setClearedDaysCount(clearedDaysCount);
+        summary.setShoeMileageTotals(shoeMileageTotals);
+        return summary;
     }
 
     // Calculates the missing 3rd value (mileage, pace, or totalTime)

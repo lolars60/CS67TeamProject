@@ -14,12 +14,19 @@ public class WeeklySummary {
     private String totalTimeFormatted;
     private int goalPercentage;
     private Map<String, Double> dailyTotals;
+    private double totalSleepHours;
+    private int ptCount;
+    private int coreCount;
+    private int liftCount;
+    private double totalCrossTrainMinutes;
+    private int clearedDaysCount;
+    private Map<String, Double> shoeMileageTotals;
 
-    // Empty constructor needed by Springboot for JSON
+    // Empty constructor needed by Spring Boot for JSON
     public WeeklySummary() {
     }
 
-    // Builds a WeeklySummary with all calculated stats
+    // Builds a WeeklySummary with core running stats
     public WeeklySummary(
             double totalMileage,
             int sessionCount,
@@ -111,5 +118,61 @@ public class WeeklySummary {
 
     public void setDailyTotals(Map<String, Double> dailyTotals) {
         this.dailyTotals = dailyTotals;
+    }
+
+    public double getTotalSleepHours() {
+        return totalSleepHours;
+    }
+
+    public void setTotalSleepHours(double totalSleepHours) {
+        this.totalSleepHours = totalSleepHours;
+    }
+
+    public int getPtCount() {
+        return ptCount;
+    }
+
+    public void setPtCount(int ptCount) {
+        this.ptCount = ptCount;
+    }
+
+    public int getCoreCount() {
+        return coreCount;
+    }
+
+    public void setCoreCount(int coreCount) {
+        this.coreCount = coreCount;
+    }
+
+    public int getLiftCount() {
+        return liftCount;
+    }
+
+    public void setLiftCount(int liftCount) {
+        this.liftCount = liftCount;
+    }
+
+    public double getTotalCrossTrainMinutes() {
+        return totalCrossTrainMinutes;
+    }
+
+    public void setTotalCrossTrainMinutes(double totalCrossTrainMinutes) {
+        this.totalCrossTrainMinutes = totalCrossTrainMinutes;
+    }
+
+    public int getClearedDaysCount() {
+        return clearedDaysCount;
+    }
+
+    public void setClearedDaysCount(int clearedDaysCount) {
+        this.clearedDaysCount = clearedDaysCount;
+    }
+
+    public Map<String, Double> getShoeMileageTotals() {
+        return shoeMileageTotals;
+    }
+
+    public void setShoeMileageTotals(Map<String, Double> shoeMileageTotals) {
+        this.shoeMileageTotals = shoeMileageTotals;
     }
 }
