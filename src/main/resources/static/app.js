@@ -600,10 +600,8 @@ function getOrInitDailyLog(dateIso) {
     ptDone: false,
     coreDone: false,
     liftDone: false,
-    crossTrainDone: false,
     crossTrainType: 'None',
     crossTrainMinutes: 0.0,
-    crossTrain2Done: false,
     crossTrain2Type: 'None',
     crossTrain2Minutes: 0.0,
     injuryArea: 'None',
@@ -720,9 +718,6 @@ function renderDailyLogs() {
     const liftEl = document.querySelector(`[data-date="${dateStr}"][data-field="liftDone"]`);
     if (liftEl) liftEl.checked = Boolean(log.liftDone);
 
-    const xt1DoneEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrainDone"]`);
-    if (xt1DoneEl) xt1DoneEl.checked = Boolean(log.crossTrainDone);
-
     const xt1TypeEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrainType"]`);
     if (xt1TypeEl) xt1TypeEl.value = log.crossTrainType || 'None';
 
@@ -730,9 +725,6 @@ function renderDailyLogs() {
     if (xt1MinEl && document.activeElement !== xt1MinEl) {
       xt1MinEl.value = log.crossTrainMinutes != null ? log.crossTrainMinutes : 0;
     }
-
-    const xt2DoneEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrain2Done"]`);
-    if (xt2DoneEl) xt2DoneEl.checked = Boolean(log.crossTrain2Done);
 
     const xt2TypeEl = document.querySelector(`[data-date="${dateStr}"][data-field="crossTrain2Type"]`);
     if (xt2TypeEl) xt2TypeEl.value = log.crossTrain2Type || 'None';
@@ -896,18 +888,27 @@ function renderWeeklySummary(summary) {
 }
 
 function applySleepPillStyle(dateIso, sleepHours) {
-  const pill = document.querySelector(`[data-date="${dateIso}"][data-field="sleepPill"]`);
+const pill = document.querySelector(`[data-date="${dateIso}"][data-field="sleepPill"]`);
   if (!pill) return;
 
   const base = 'inline-flex items-center justify-center px-2 py-0.5 rounded-full transition-colors';
-  if (sleepHours != null && !isNaN(sleepHours) && sleepHours >= 8) {
-    pill.className = `${base} bg-[#16A34A] text-white`;
-  } else if (sleepHours != null && !isNaN(sleepHours) && sleepHours > 0 && sleepHours < 6.5) {
-    pill.className = `${base} bg-[#DC2626] text-white`;
-  } else if (sleepHours != null && !isNaN(sleepHours) && sleepHours > 0) {
-    pill.className = `${base} bg-[#154ECD] text-white`;
-  } else {
+
+  if (sleepHours == null || isNaN(sleepHours)) {
     pill.className = `${base} bg-[#FAFAF8] text-[#70706B] border border-[#DCDCD6]`;
+  } else if (sleepHours >= 10) {
+    pill.className = `${base} bg-[#E6AE00] text-[#080808]`;
+  } else if (sleepHours >= 9) {
+    pill.className = `${base} bg-[#FF00AE] text-[#080808]`;
+  } else if (sleepHours >= 8.5) {
+    pill.className = `${base} bg-[#11B30B] text-[#080808]`;
+  } else if (sleepHours >= 8) {
+    pill.className = `${base} bg-[#C5DF3E] text-[#080808]`;
+  } else if (sleepHours >= 7) {
+    pill.className = `${base} bg-[#FF7A00] text-[#080808]`;
+  } else if (sleepHours >= 6) {
+    pill.className = `${base} bg-[#E62525] text-[#080808]`;
+  } else {
+    pill.className = `${base} bg-[#8B0000] text-white`;
   }
 }
 
@@ -1008,9 +1009,7 @@ function initTableEventListeners() {
     } else if (
       field === 'ptDone' ||
       field === 'coreDone' ||
-      field === 'liftDone' ||
-      field === 'crossTrainDone' ||
-      field === 'crossTrain2Done'
+      field === 'liftDone'
     ) {
       updateDailyLogField(date, { [field]: target.checked });
     } else if (field === 'crossTrainType' || field === 'crossTrain2Type') {
