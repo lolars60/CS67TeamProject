@@ -34,10 +34,8 @@ public class DailyLog {
     private boolean ptDone;
     private boolean coreDone;
     private boolean liftDone;
-    private boolean crossTrainDone;
     private String crossTrainType = "None";
     private Double crossTrainMinutes = 0.0;
-    private boolean crossTrain2Done;
     private String crossTrain2Type = "None";
     private Double crossTrain2Minutes = 0.0;
     private String injuryArea = "None";
@@ -116,14 +114,6 @@ public class DailyLog {
         this.liftDone = liftDone;
     }
 
-    public boolean isCrossTrainDone() {
-        return crossTrainDone;
-    }
-
-    public void setCrossTrainDone(boolean crossTrainDone) {
-        this.crossTrainDone = crossTrainDone;
-    }
-
     public String getCrossTrainType() {
         return crossTrainType;
     }
@@ -138,14 +128,6 @@ public class DailyLog {
 
     public void setCrossTrainMinutes(Double crossTrainMinutes) {
         this.crossTrainMinutes = crossTrainMinutes;
-    }
-
-    public boolean isCrossTrain2Done() {
-        return crossTrain2Done;
-    }
-
-    public void setCrossTrain2Done(boolean crossTrain2Done) {
-        this.crossTrain2Done = crossTrain2Done;
     }
 
     public String getCrossTrain2Type() {

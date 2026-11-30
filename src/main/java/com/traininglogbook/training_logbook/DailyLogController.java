@@ -69,12 +69,10 @@ public class DailyLogController {
         target.setPtDone(incoming.isPtDone());
         target.setCoreDone(incoming.isCoreDone());
         target.setLiftDone(incoming.isLiftDone());
-        target.setCrossTrainDone(incoming.isCrossTrainDone());
         target.setCrossTrainType(incoming.getCrossTrainType() != null && !incoming.getCrossTrainType().isBlank()
                 ? incoming.getCrossTrainType()
                 : "None");
         target.setCrossTrainMinutes(incoming.getCrossTrainMinutes() != null ? incoming.getCrossTrainMinutes() : 0.0);
-        target.setCrossTrain2Done(incoming.isCrossTrain2Done());
         target.setCrossTrain2Type(incoming.getCrossTrain2Type() != null && !incoming.getCrossTrain2Type().isBlank()
                 ? incoming.getCrossTrain2Type()
                 : "None");
