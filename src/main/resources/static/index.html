@@ -81,7 +81,7 @@
 <header class="w-full h-20 px-5 sm:px-7 py-4 flex items-center justify-between border-b border-[#ECECE9] bg-[#FEFEFD] sticky top-0 z-40">
 <!-- Brand / Identity -->
 <div class="flex items-center gap-3"><div class="w-7 h-7 rounded bg-[#154ECD] text-white flex items-center justify-center font-bold text-sm shadow-sm"><span class="material-symbols-outlined text-base leading-none" style="font-variation-settings: &quot;FILL&quot; 1;">sprint</span></div><div class="flex items-center gap-2.5"><span class="font-bold text-base tracking-tight text-[#080808]">9STRIDE<span class="text-[#154ECD]">//</span>OPS</span><span class="hidden xl:inline-block px-2 py-0.5 rounded text-[11px] tracking-wider uppercase font-geist font-medium text-[#575757] bg-[#F4F4F2] border border-[#E7E7E3]">Varsity XC &amp; Track</span></div></div>
-<nav class="hidden lg:flex items-center justify-center space-x-6 text-sm font-medium tracking-tight text-[#575757] mx-auto"><a class="text-[#154ECD] font-semibold flex items-center gap-1.5 px-3 py-2 border-b-2 border-[#154ECD]" href="#logbook"><span>Your Logbook</span><span class="w-1.5 h-1.5 rounded-full bg-[#154ECD]"></span></a><a class="hover:text-[#080808] px-3 py-2 transition-colors" href="#team-logbook">Team Logbook</a><a class="hover:text-[#080808] px-3 py-2 transition-colors" href="#feed">Feed</a><a class="hover:text-[#080808] px-3 py-2 transition-colors" href="#stats">Stats</a></nav>
+<nav class="flex items-center justify-center space-x-3 sm:space-x-6 text-sm font-medium tracking-tight text-[#575757] mx-auto"><a id="nav-logbook" onclick="switchMainView('logbook'); return false;" class="text-[#154ECD] font-semibold flex items-center gap-1.5 px-3 py-2 border-b-2 border-[#154ECD] cursor-pointer" href="#logbook"><span>Your Logbook</span><span class="nav-dot w-1.5 h-1.5 rounded-full bg-[#154ECD]"></span></a><a id="nav-team-logbook" onclick="switchMainView('team-logbook'); return false;" class="hover:text-[#080808] flex items-center gap-1.5 px-3 py-2 border-b-2 border-transparent transition-colors cursor-pointer" href="#team-logbook"><span>Team Logbook</span><span class="nav-dot w-1.5 h-1.5 rounded-full bg-[#154ECD] hidden"></span></a><a class="hidden md:inline-block hover:text-[#080808] px-3 py-2 transition-colors" href="#feed">Feed</a><a class="hidden md:inline-block hover:text-[#080808] px-3 py-2 transition-colors" href="#stats">Stats</a></nav>
 <div class="w-56 hidden lg:flex items-center justify-end gap-2"><button type="button" class="px-2.5 py-1.5 rounded hairline-border text-[12px] font-geist font-medium text-[#575757] hover:text-[#080808] hover:bg-[#F4F4F2] transition-colors flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px] text-[#70706B]">help</span><span>Help</span></button><button type="button" class="px-2.5 py-1.5 rounded hairline-border text-[12px] font-geist font-medium text-[#575757] hover:text-[#080808] hover:bg-[#F4F4F2] transition-colors flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px] text-[#70706B]">settings</span><span>Settings</span></button></div>
 </header>
 <!-- ================= MAIN VIEWPORT WRAPPER ================= -->
@@ -90,6 +90,7 @@
 
 <!-- ================= MAIN EDITORIAL CONTENT CANVAS ================= -->
 <main class="flex-1 overflow-y-auto custom-scroll bg-[#FEFEFD] p-5 lg:p-7 space-y-5 w-full">
+<div id="view-logbook" class="space-y-5">
 <!-- 1. HEADER / MICROCYCLE BANNER (Editorial Tech Style) -->
 <section class="rounded-lg bg-[#FFFFFF] hairline-border p-5 relative overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.03)]"><div class="flex flex-col lg:flex-row items-stretch justify-between gap-5"><div class="flex items-start sm:items-center gap-4 flex-1"><div class="relative w-20 h-20 rounded-md overflow-hidden border border-[#D7E3FC] shrink-0 bg-[#EEF3FD] flex items-center justify-center"><div class="w-full h-full bg-cover bg-center flex flex-col justify-end p-1.5 text-white" style="background-image: url(&quot;https://lh3.googleusercontent.com/aida-public/AB6AXuD49x0XUYtSe8d4URtN-24n1PMOOBfx9GaI_KGdCPMWD0nY5Tk3M24j99YDUvY0GcRulbPtUAkWj6YThWaAfzi348mgBUETdrm4UzUR3FZGuvaINtm3GpGk9eDRhcTDRTqL8fQO7koPGYZBG8l5RCUT5mnPDdUG7I7Zy6H-pjCf0cxS1BMlOD4Ia0OIHVeucXBUKUYNB07ElwP13Gc9OuX3i1ku8o5OHe14GCB0JvJ4uQJvUu4mSmUq0w&quot;);"></div></div><div class="space-y-1 flex-1"><div class="flex flex-wrap items-center gap-2"><span class="px-2 py-0.5 rounded text-[10px] font-geist font-semibold uppercase tracking-wider bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]">Logbook</span><span class="text-[#70706B] text-[11px] font-geist">Fall Season 2026</span><span class="text-[#D1D1CB]">•</span><span class="text-[11px] font-mono text-[#080808] font-semibold">Carter's Logbook</span></div><h1 class="font-bold text-2xl tracking-tight text-[#080808]">Carter's Training &amp; Mileage Log</h1><div class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2"><div class="bg-[#FAFAF8] p-2 rounded hairline-border"><span class="text-[9px] font-geist font-semibold uppercase text-[#70706B] tracking-wide block">Personal Goal</span><p class="text-[11px] text-[#080808] font-medium leading-snug mt-0.5">Contribute to the team and work on keeping mileage high and consistent</p></div><div class="bg-[#FAFAF8] p-2 rounded hairline-border"><div class="flex items-center justify-between"><span class="text-[9px] font-geist font-semibold uppercase text-[#70706B] tracking-wide block">Team Goal</span></div><p class="text-[11px] text-[#154ECD] font-semibold leading-snug mt-0.5">Win Conference Championship</p></div></div></div></div><div class="flex flex-wrap lg:flex-nowrap items-stretch gap-2.5 shrink-0"><div class="bg-[#FAFAF8] p-3 rounded hairline-border flex flex-col justify-between min-w-[125px]"><span class="text-[9px] font-geist uppercase font-semibold text-[#70706B] tracking-wide">Cumulative Miles</span><div class="font-mono text-xl font-bold text-[#154ECD] tabular-numbers my-1">572.85 <span class="text-[11px] font-normal text-[#70706B]">mi</span></div><span class="text-[9px] font-geist text-[#575757]">Season-to-date total</span></div><div class="bg-[#FAFAF8] p-3 rounded hairline-border flex flex-col justify-between min-w-[125px]"><span class="text-[9px] font-geist uppercase font-semibold text-[#70706B] tracking-wide">Cumulative XT</span><div class="font-mono text-xl font-bold text-[#080808] tabular-numbers my-1">0.0 <span class="text-[11px] font-normal text-[#70706B]">min</span></div><span class="text-[9px] font-geist text-[#70706B]">Zero injury cross-train</span></div></div></div><div class="mt-4 pt-3 border-t border-[#ECECE9] space-y-2.5"><div class="flex items-center justify-between gap-2 overflow-x-auto custom-scroll pb-1"><div class="flex items-center gap-1.5 shrink-0"><button class="px-3 py-1 rounded text-[11px] font-mono font-bold bg-[#154ECD] text-white shadow-sm">Week 1</button><button class="px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors">Week 2</button><button class="px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors">Week 3</button><button class="px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors">Week 4</button><button class="px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors">Week 5</button><button class="px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors">Week 6</button><button class="px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors">Week 7</button><button class="px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors">Week 8</button></div></div><div class="inline-flex flex-wrap items-center gap-2.5 sm:gap-3 bg-[#EEF3FD]/40 px-3.5 py-2 rounded hairline-border text-xs"><div class="flex items-center gap-1.5"><span class="text-[#70706B] font-geist text-[11px]">Mileage Goal:</span><span class="font-mono font-bold text-[#154ECD]">55.00 mi</span></div><span class="text-[#D1D1CB]">|</span><div class="flex items-center gap-1.5"><span class="text-[#575757] font-geist text-[11px]">Week Total:</span><span class="font-mono font-bold text-[#080808]" id="weekly-total-banner">55.92 mi</span></div><span class="px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]" id="weekly-goal-diff">+0.92 mi over goal</span></div></div></section>
 <!-- 2. KEY TELEMETRY GRID CARDS -->
@@ -411,6 +412,53 @@
   </tr>
 </tfoot>
 </table></div><div class="pt-2 border-t border-[#ECECE9] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"><div class="flex items-center gap-2"><button type="button" onclick="saveWeekLog()" id="save-week-btn" class="px-3 py-1 rounded bg-[#154ECD] hover:bg-[#0F3EA8] text-white font-geist text-[11px] font-medium transition-colors shadow-sm cursor-pointer">Save Week 1 Log</button><span id="week-save-status" class="text-[11px] font-geist text-[#70706B]"></span></div></div></section>
+</div>
+<!-- ================= TEAM LOGBOOK VIEW (Editorial Precision) ================= -->
+<div id="view-team-logbook" class="space-y-5 hidden">
+  <section class="rounded-lg bg-[#FFFFFF] hairline-border p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-2 py-0.5 rounded text-[10px] font-geist font-semibold uppercase tracking-wider bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]">Team Logbook</span>
+          <span class="text-[#70706B] text-[11px] font-geist">Fall Season 2026</span>
+          <span class="text-[#D1D1CB]">•</span>
+          <span class="text-[11px] font-mono text-[#080808] font-semibold">5 Active Athletes</span>
+        </div>
+        <h1 class="font-bold text-2xl tracking-tight text-[#080808]">Varsity Team Training Logbook</h1>
+        <p class="text-[11px] font-geist text-[#575757]">Team Goal: <span id="team-banner-goal" class="font-semibold text-[#154ECD]">Win Conference Championship</span></p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex items-center gap-2 bg-[#FAFAF8] px-3 py-1.5 rounded hairline-border">
+          <span class="text-[10px] font-geist font-semibold uppercase tracking-wide text-[#70706B]">Viewing as</span>
+          <select id="team-viewer-select" onchange="onTeamViewerChange()" class="bg-transparent border-0 p-0 pr-6 text-xs font-mono font-bold text-[#080808] focus:ring-0 cursor-pointer">
+            <option value="Carter">Carter</option>
+            <option value="Lanse">Lanse</option>
+            <option value="Marcus">Marcus</option>
+            <option value="Julian">Julian</option>
+            <option value="David">David</option>
+          </select>
+        </div>
+        <button type="button" onclick="openTeamLogRunModal()" class="px-3.5 py-2 rounded bg-[#154ECD] hover:bg-[#0F3EA8] text-white font-geist text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer">
+          <span class="material-symbols-outlined text-[15px]">add</span> Log a Run
+        </button>
+      </div>
+    </div>
+    <div class="mt-4 pt-3 border-t border-[#ECECE9] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-1.5" id="team-sort-pills">
+        <span class="text-[10px] font-geist font-semibold uppercase tracking-wide text-[#70706B] mr-1">Sort by:</span>
+        <button type="button" data-sort="recentlyUpdated" onclick="setTeamSort('recentlyUpdated')" class="team-sort-btn px-3 py-1 rounded text-[11px] font-mono font-bold bg-[#154ECD] text-white shadow-sm cursor-pointer">Recently Updated</button>
+        <button type="button" data-sort="weeklyMileage" onclick="setTeamSort('weeklyMileage')" class="team-sort-btn px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors cursor-pointer">Weekly Mileage</button>
+        <button type="button" data-sort="cumulativeMileage" onclick="setTeamSort('cumulativeMileage')" class="team-sort-btn px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors cursor-pointer">Cumulative Mileage</button>
+        <button type="button" data-sort="name" onclick="setTeamSort('name')" class="team-sort-btn px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors cursor-pointer">Name</button>
+      </div>
+      <div class="relative">
+        <span class="material-symbols-outlined text-[15px] text-[#70706B] absolute left-2.5 top-1/2 -translate-y-1/2">search</span>
+        <input id="team-search-input" type="search" oninput="renderTeamAthleteList()" placeholder="Filter athletes..." class="pl-8 pr-3 py-1 rounded bg-[#FAFAF8] border border-[#E7E7E3] text-xs font-geist text-[#080808] focus:border-[#154ECD] focus:ring-1 focus:ring-[#154ECD] focus:bg-white outline-none w-full sm:w-48">
+      </div>
+    </div>
+  </section>
+  <section id="team-athlete-list" class="flex flex-col gap-3.5"></section>
+</div>
 </main>
 </div>
 <!-- ================= 4. QUICK ACTION MODAL / SLIDE-OVER DRAWER (Slim Editorial Precision Style) ================= -->
@@ -478,6 +526,7 @@
 <!-- Body Form -->
 <form id="run-modal-form" onsubmit="saveRun(event)" class="flex flex-col flex-1 overflow-hidden">
 <input type="hidden" id="modal-run-id" value="">
+<input type="hidden" id="modal-athlete-name" value="Carter">
 <div class="p-5 overflow-y-auto custom-scroll space-y-4 text-xs font-sans">
 <!-- Run Slot, Run Type Tag & Date Row -->
 <div class="grid grid-cols-3 gap-2.5">
@@ -537,6 +586,28 @@
     <option value="Adidas Adistar"></option>
     <option value="Nike Vaporfly 3"></option>
   </datalist>
+</div>
+
+<!-- Public & Private Run Comments -->
+<div class="p-3.5 rounded bg-[#FAFAF8] hairline-border space-y-3">
+  <div class="flex items-center justify-between">
+    <span class="text-[10px] font-geist font-semibold uppercase tracking-wider text-[#70706B]">Run Comments</span>
+    <span class="text-[10px] font-geist text-[#70706B]">Add both, either one, or leave blank</span>
+  </div>
+  <div>
+    <label class="flex items-center justify-between font-geist font-medium text-[11px] text-[#575757] mb-1" for="modal-public-comment">
+      <span>Public Comment</span>
+      <span class="px-1.5 py-0.5 rounded text-[9px] font-geist font-semibold bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]">Visible to Team</span>
+    </label>
+    <textarea id="modal-public-comment" rows="2" placeholder="Share workout splits, route, or notes with teammates..." class="w-full bg-[#FFFFFF] border border-[#E7E7E3] rounded text-[#080808] p-2 text-xs focus:border-[#154ECD] focus:ring-1 focus:ring-[#154ECD] focus:outline-none font-sans"></textarea>
+  </div>
+  <div>
+    <label class="flex items-center justify-between font-geist font-medium text-[11px] text-[#575757] mb-1" for="modal-private-comment">
+      <span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[13px] text-[#575757]">lock</span> Private Comment</span>
+      <span class="px-1.5 py-0.5 rounded text-[9px] font-geist font-semibold bg-[#F4F4F2] text-[#575757] border border-[#DCDCD6]">Visible Only to You</span>
+    </label>
+    <textarea id="modal-private-comment" rows="2" placeholder="Personal reflection, soreness, or private notes only you can see..." class="w-full bg-[#FFFFFF] border border-[#E7E7E3] rounded text-[#080808] p-2 text-xs focus:border-[#154ECD] focus:ring-1 focus:ring-[#154ECD] focus:outline-none font-sans"></textarea>
+  </div>
 </div>
 </div>
 

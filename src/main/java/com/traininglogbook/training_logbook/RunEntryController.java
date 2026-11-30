@@ -83,6 +83,9 @@ public class RunEntryController {
         if (runEntry.getAthleteName() == null || runEntry.getAthleteName().isBlank()) {
             runEntry.setAthleteName("Athlete");
         }
+        if (runEntry.getUpdatedAt() == null) {
+            runEntry.setUpdatedAt(java.time.LocalDateTime.now());
+        }
 
         // Backend auto-calculation ensures complete, consistent metrics in H2
         trainingLogService.autoFillRunMetrics(runEntry);
@@ -111,6 +114,9 @@ public class RunEntryController {
                             : "Easy");
                     existing.setShoe(incoming.getShoe());
                     existing.setNotes(incoming.getNotes());
+                    existing.setPublicComment(incoming.getPublicComment());
+                    existing.setPrivateComment(incoming.getPrivateComment());
+                    existing.setUpdatedAt(java.time.LocalDateTime.now());
 
                     trainingLogService.autoFillRunMetrics(existing);
                     RunEntry saved = runEntryRepository.save(existing);

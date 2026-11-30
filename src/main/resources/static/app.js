@@ -29,10 +29,13 @@ let calcDebounceTimer = null;
 // 1. GLOBAL WINDOW-ATTACHED MODAL HANDLERS
 // ==========================================
 
-// Opens the Add Run modal and pre-fills date/slot
-window.openAddRunModal = function(arg1, arg2) {
+// Opens the Add Run modal and pre-fills date/slot/athlete
+window.openAddRunModal = function(arg1, arg2, athleteOverride) {
   let defaultDate = WEEK_START;
   let defaultSlot = 'Run 1';
+  const targetAthlete = (typeof athleteOverride === 'string' && athleteOverride.trim())
+    ? athleteOverride.trim()
+    : CURRENT_ATHLETE;
 
   if (typeof arg1 === 'string' && arg1) {
     defaultDate = arg1;
@@ -50,8 +53,11 @@ window.openAddRunModal = function(arg1, arg2) {
   const idEl = document.getElementById('modal-run-id');
   if (idEl) idEl.value = '';
 
+  const athleteEl = document.getElementById('modal-athlete-name');
+  if (athleteEl) athleteEl.value = targetAthlete;
+
   const titleEl = document.getElementById('modal-title');
-  if (titleEl) titleEl.textContent = 'Log Training Run';
+  if (titleEl) titleEl.textContent = targetAthlete === CURRENT_ATHLETE ? 'Log Training Run' : `Log Run — ${targetAthlete}`;
 
   const isoDate = normalizeDateToIso(defaultDate);
   const dateEl = document.getElementById('modal-date');
@@ -74,6 +80,12 @@ window.openAddRunModal = function(arg1, arg2) {
 
   const shoeEl = document.getElementById('modal-shoe');
   if (shoeEl) shoeEl.value = '';
+
+  const pubEl = document.getElementById('modal-public-comment');
+  if (pubEl) pubEl.value = '';
+
+  const privEl = document.getElementById('modal-private-comment');
+  if (privEl) privEl.value = '';
 
   const calcStatus = document.getElementById('modal-calc-status');
   if (calcStatus) calcStatus.textContent = 'Fill any 2 to auto-solve 3rd';
@@ -130,8 +142,17 @@ window.openEditRunModal = function(runId) {
   const paceEl = document.getElementById('modal-pace');
   if (paceEl) paceEl.value = run.pace || '';
 
+  const athleteEl = document.getElementById('modal-athlete-name');
+  if (athleteEl) athleteEl.value = run.athleteName || CURRENT_ATHLETE;
+
   const shoeEl = document.getElementById('modal-shoe');
   if (shoeEl) shoeEl.value = run.shoe || '';
+
+  const pubEl = document.getElementById('modal-public-comment');
+  if (pubEl) pubEl.value = run.publicComment || '';
+
+  const privEl = document.getElementById('modal-private-comment');
+  if (privEl) privEl.value = run.privateComment || '';
 
   const calcStatus = document.getElementById('modal-calc-status');
   if (calcStatus) calcStatus.textContent = 'Fill any 2 to auto-solve 3rd';
@@ -222,21 +243,29 @@ window.saveRun = async function(event) {
   const timeInput = document.getElementById('modal-time');
   const paceInput = document.getElementById('modal-pace');
   const shoeInput = document.getElementById('modal-shoe');
+  const athleteInput = document.getElementById('modal-athlete-name');
+  const pubInput = document.getElementById('modal-public-comment');
+  const privInput = document.getElementById('modal-private-comment');
 
   const miles = parseFloat(milesInput ? milesInput.value : '0') || null;
   const timeStr = timeInput ? timeInput.value.trim() : '';
   const paceStr = paceInput ? paceInput.value.trim() : '';
   const shoeStr = shoeInput ? shoeInput.value.trim() : '';
+  const targetAthlete = (athleteInput && athleteInput.value.trim()) ? athleteInput.value.trim() : CURRENT_ATHLETE;
+  const publicComment = pubInput ? pubInput.value.trim() : '';
+  const privateComment = privInput ? privInput.value.trim() : '';
 
   const payload = {
-    athleteName: CURRENT_ATHLETE,
+    athleteName: targetAthlete,
     runDate: normalizeDateToIso(dateInput ? dateInput.value : WEEK_START),
     sessionSlot: slotInput ? slotInput.value : 'Run 1',
     mileage: miles,
     pace: paceStr || null,
     totalTime: timeStr || null,
     workoutType: workoutTypeInput ? workoutTypeInput.value : 'Normal Run',
-    shoe: shoeStr || null
+    shoe: shoeStr || null,
+    publicComment: publicComment || null,
+    privateComment: privateComment || null
   };
 
   try {
@@ -255,6 +284,10 @@ window.saveRun = async function(event) {
 
     window.closeAddRunModal();
     await fetchAndRenderAll();
+    if (teamState.currentView === 'team-logbook' || teamState.athletes.length > 0) {
+      teamState.expandedAthlete = targetAthlete;
+      await fetchAndRenderTeamLogbook();
+    }
   } catch (err) {
     console.error('Save run failed:', err);
     alert('Failed to save run to backend database. Please check console.');
@@ -1073,11 +1106,350 @@ function initKeyboardEscape() {
   });
 }
 
+// ==========================================
+// 7. TEAM LOGBOOK VIEW CONTROLLER
+// ==========================================
+
+const teamState = {
+  currentView: 'logbook',
+  viewer: CURRENT_ATHLETE,
+  sort: 'recentlyUpdated',
+  teamGoal: 'Win Conference Championship',
+  athletes: [],
+  expandedAthlete: null,
+  selectedWeeks: {}
+};
+
+window.switchMainView = function(viewName) {
+  const target = viewName === 'team-logbook' ? 'team-logbook' : 'logbook';
+  teamState.currentView = target;
+
+  const logbookEl = document.getElementById('view-logbook');
+  const teamEl = document.getElementById('view-team-logbook');
+  const navLogbook = document.getElementById('nav-logbook');
+  const navTeam = document.getElementById('nav-team-logbook');
+
+  if (logbookEl) logbookEl.classList.toggle('hidden', target !== 'logbook');
+  if (teamEl) teamEl.classList.toggle('hidden', target !== 'team-logbook');
+
+  setNavActiveState(navLogbook, target === 'logbook');
+  setNavActiveState(navTeam, target === 'team-logbook');
+
+  if (window.location.hash !== `#${target}`) {
+    history.replaceState(null, '', `#${target}`);
+  }
+
+  if (target === 'team-logbook') {
+    fetchAndRenderTeamLogbook();
+  }
+};
+
+function setNavActiveState(linkEl, isActive) {
+  if (!linkEl) return;
+  const dot = linkEl.querySelector('.nav-dot');
+  if (isActive) {
+    linkEl.className = 'text-[#154ECD] font-semibold flex items-center gap-1.5 px-3 py-2 border-b-2 border-[#154ECD] cursor-pointer';
+    if (dot) dot.classList.remove('hidden');
+  } else {
+    linkEl.className = 'hover:text-[#080808] flex items-center gap-1.5 px-3 py-2 border-b-2 border-transparent transition-colors cursor-pointer';
+    if (dot) dot.classList.add('hidden');
+  }
+}
+
+window.onTeamViewerChange = function() {
+  const sel = document.getElementById('team-viewer-select');
+  if (sel) {
+    teamState.viewer = sel.value;
+    fetchAndRenderTeamLogbook();
+  }
+};
+
+window.setTeamSort = function(sortKey) {
+  teamState.sort = sortKey;
+  document.querySelectorAll('#team-sort-pills .team-sort-btn').forEach(btn => {
+    const active = btn.dataset.sort === sortKey;
+    btn.className = active
+      ? 'team-sort-btn px-3 py-1 rounded text-[11px] font-mono font-bold bg-[#154ECD] text-white shadow-sm cursor-pointer'
+      : 'team-sort-btn px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors cursor-pointer';
+  });
+  fetchAndRenderTeamLogbook();
+};
+
+window.openTeamLogRunModal = function() {
+  const selectedWk = teamState.selectedWeeks[teamState.viewer] || 1;
+  const athlete = teamState.athletes.find(a => a.name === teamState.viewer);
+  const weekObj = athlete && athlete.weeks ? athlete.weeks.find(w => w.weekNumber === selectedWk) : null;
+  const defaultDate = weekObj ? weekObj.startDate : WEEK_START;
+  window.openAddRunModal(defaultDate, 'Run 1', teamState.viewer);
+};
+
+window.toggleTeamAthleteCard = function(athleteName) {
+  teamState.expandedAthlete = teamState.expandedAthlete === athleteName ? null : athleteName;
+  if (teamState.expandedAthlete && !teamState.selectedWeeks[athleteName]) {
+    teamState.selectedWeeks[athleteName] = 1;
+  }
+  renderTeamAthleteList();
+};
+
+window.selectTeamAthleteWeek = function(event, athleteName, weekNum) {
+  if (event) event.stopPropagation();
+  teamState.selectedWeeks[athleteName] = weekNum;
+  renderTeamAthleteList();
+};
+
+async function fetchAndRenderTeamLogbook() {
+  try {
+    const url = `/api/team-logbook?viewer=${encodeURIComponent(teamState.viewer)}&sort=${encodeURIComponent(teamState.sort)}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`GET /api/team-logbook failed: ${res.status}`);
+    }
+    const data = await res.json();
+    teamState.teamGoal = data.teamGoal || 'Win Conference Championship';
+    teamState.athletes = data.athletes || [];
+
+    const goalEl = document.getElementById('team-banner-goal');
+    if (goalEl) goalEl.textContent = teamState.teamGoal;
+
+    renderTeamAthleteList();
+  } catch (err) {
+    console.error('Failed to load Team Logbook:', err);
+  }
+}
+
+window.renderTeamAthleteList = function() {
+  const container = document.getElementById('team-athlete-list');
+  if (!container) return;
+
+  const searchEl = document.getElementById('team-search-input');
+  const query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+  const visible = teamState.athletes.filter(a => a.name.toLowerCase().includes(query));
+
+  if (visible.length === 0) {
+    container.innerHTML = `
+      <div class="rounded-lg bg-[#FFFFFF] hairline-border p-8 text-center text-xs font-geist text-[#70706B]">
+        No athletes match "${escapeHtml(query)}".
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = visible.map(athlete => {
+    const isExpanded = teamState.expandedAthlete === athlete.name;
+    const selectedWkNum = teamState.selectedWeeks[athlete.name] || 1;
+    const weeks = athlete.weeks || [];
+    const activeWeek = weeks.find(w => w.weekNumber === selectedWkNum) || weeks[0] || {
+      weekNumber: 1,
+      totalMileage: 0,
+      averagePace: '--:--',
+      dailyTotals: {},
+      runs: []
+    };
+
+    const initials = athlete.name.slice(0, 2).toUpperCase();
+    const relativeUpdated = formatRelativeTimestamp(athlete.lastUpdated);
+    const exactUpdated = athlete.lastUpdated ? new Date(athlete.lastUpdated).toLocaleString() : '—';
+
+    return `
+      <article class="rounded-lg bg-[#FFFFFF] hairline-border shadow-[0_1px_3px_rgba(0,0,0,0.03)] overflow-hidden transition-all ${isExpanded ? 'border-[#154ECD] ring-1 ring-[#154ECD]/20' : 'hover:border-[#D1D1CB]'}">
+        <div onclick="toggleTeamAthleteCard('${escapeHtml(athlete.name)}')" class="p-4 sm:p-5 grid grid-cols-2 lg:grid-cols-12 items-center gap-4 cursor-pointer select-none hover:bg-[#FAFAF8]/60 transition-colors">
+          <div class="col-span-2 lg:col-span-4 flex items-center gap-3">
+            <div class="w-10 h-10 rounded-md bg-[#EEF3FD] border border-[#D7E3FC] text-[#154ECD] font-mono font-bold text-xs flex items-center justify-center shrink-0">
+              ${escapeHtml(initials)}
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-base tracking-tight text-[#080808] truncate">${escapeHtml(athlete.name)}</span>
+                ${athlete.isCurrentViewer ? '<span class="px-1.5 py-0.5 rounded text-[9px] font-geist font-semibold uppercase tracking-wider bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]">You</span>' : ''}
+              </div>
+              <span class="text-[11px] font-geist text-[#70706B] block truncate">${escapeHtml(athlete.eventGroup || 'Varsity XC & Track')}</span>
+            </div>
+          </div>
+
+          <div class="lg:col-span-3">
+            <span class="text-[9px] font-geist font-semibold uppercase tracking-wide text-[#70706B] block">Cumulative Mileage</span>
+            <div class="font-mono text-lg font-bold text-[#154ECD] tabular-numbers leading-tight mt-0.5">
+              ${Number(athlete.cumulativeMileage || 0).toFixed(2)} <span class="text-[10px] font-normal text-[#70706B]">mi</span>
+            </div>
+          </div>
+
+          <div class="lg:col-span-2">
+            <span class="text-[9px] font-geist font-semibold uppercase tracking-wide text-[#70706B] block">Weekly Mileage (Wk ${activeWeek.weekNumber})</span>
+            <div class="font-mono text-lg font-bold text-[#080808] tabular-numbers leading-tight mt-0.5">
+              ${Number(activeWeek.totalMileage || 0).toFixed(2)} <span class="text-[10px] font-normal text-[#70706B]">mi</span>
+            </div>
+          </div>
+
+          <div class="col-span-2 lg:col-span-3 flex items-center justify-between gap-2">
+            <div title="${escapeHtml(exactUpdated)}">
+              <span class="text-[9px] font-geist font-semibold uppercase tracking-wide text-[#70706B] block">Last Updated</span>
+              <span class="font-mono text-xs font-semibold text-[#575757] mt-0.5 block">${escapeHtml(relativeUpdated)}</span>
+            </div>
+            <div class="w-8 h-8 rounded bg-[#FAFAF8] hairline-border flex items-center justify-center text-[#575757] transition-transform ${isExpanded ? 'rotate-180 bg-[#EEF3FD] text-[#154ECD] border-[#D7E3FC]' : ''}">
+              <span class="material-symbols-outlined text-[18px]">expand_more</span>
+            </div>
+          </div>
+        </div>
+
+        ${isExpanded ? renderExpandedAthletePanel(athlete, activeWeek) : ''}
+      </article>
+    `;
+  }).join('');
+};
+
+function renderExpandedAthletePanel(athlete, activeWeek) {
+  const weeks = athlete.weeks || [];
+  const dailyTotals = activeWeek.dailyTotals || {};
+  const dateKeys = Object.keys(dailyTotals);
+  const vals = dateKeys.map(k => Number(dailyTotals[k] || 0));
+  const maxDayMiles = vals.length > 0 ? Math.max(...vals, 12.0) : 12.0;
+
+  const weekRuns = activeWeek.runs || [];
+  const publicComments = weekRuns.filter(r => r.publicComment && r.publicComment.trim());
+  const privateComments = weekRuns.filter(r => r.privateComment && r.privateComment.trim());
+
+  return `
+    <div class="border-t border-[#ECECE9] bg-[#FAFAF8]/60 p-5 space-y-5">
+      <!-- Personal & Team Goals -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="bg-[#FFFFFF] p-3.5 rounded hairline-border">
+          <span class="text-[9px] font-geist font-semibold uppercase text-[#70706B] tracking-wide block">Personal Goal</span>
+          <p class="text-xs text-[#080808] font-medium leading-snug mt-1">${escapeHtml(athlete.personalGoal || '')}</p>
+        </div>
+        <div class="bg-[#FFFFFF] p-3.5 rounded hairline-border">
+          <span class="text-[9px] font-geist font-semibold uppercase text-[#70706B] tracking-wide block">Team Goal</span>
+          <p class="text-xs text-[#154ECD] font-semibold leading-snug mt-1">${escapeHtml(athlete.teamGoal || '')}</p>
+        </div>
+      </div>
+
+      <!-- Clickable Individual Weeks -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${weeks.map(w => {
+            const isWkActive = w.weekNumber === activeWeek.weekNumber;
+            return `
+              <button type="button" onclick="selectTeamAthleteWeek(event, '${escapeHtml(athlete.name)}', ${w.weekNumber})"
+                      class="px-3 py-1 rounded text-[11px] font-mono cursor-pointer transition-colors ${isWkActive ? 'font-bold bg-[#154ECD] text-white shadow-sm' : 'font-medium bg-[#FFFFFF] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border'}">
+                Week ${w.weekNumber} <span class="opacity-80 ml-1">${Number(w.totalMileage || 0).toFixed(1)}m</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+        <span class="text-[11px] font-mono text-[#70706B]">${formatIsoToShort(activeWeek.startDate)} – ${formatIsoToShort(activeWeek.endDate)}</span>
+      </div>
+
+      <!-- Week Mileage Distribution Graph (Matching Your Logbook Style) -->
+      <div class="rounded-lg bg-[#FFFFFF] hairline-border p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="font-semibold text-base text-[#080808] tracking-tight">Week ${activeWeek.weekNumber} Mileage Distribution</h3>
+              <span class="px-1.5 py-0.5 rounded text-[9px] font-geist font-medium bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]">${Number(activeWeek.totalMileage || 0).toFixed(2)} mi Total</span>
+            </div>
+            <p class="text-[11px] text-[#70706B] font-geist">Daily mileage vs ${Number(athlete.weeklyGoal || 55).toFixed(0)} mi target baseline</p>
+          </div>
+          <div class="flex items-center gap-2 bg-[#FAFAF8] px-2.5 py-1 rounded hairline-border">
+            <div class="text-right">
+              <div class="text-[9px] font-geist uppercase text-[#70706B]">Pace Avg</div>
+              <div class="font-mono text-xs font-bold text-[#154ECD]">${escapeHtml(activeWeek.averagePace || '--:--')}/mi</div>
+            </div>
+            <span class="w-1.5 h-6 rounded-full bg-[#154ECD]"></span>
+          </div>
+        </div>
+        <div class="h-32 w-full flex items-end justify-between gap-2.5 pt-3 pb-2 border-b border-[#ECECE9] font-mono">
+          ${dateKeys.map(dateKey => {
+            const dayMiles = Number(dailyTotals[dateKey] || 0);
+            const shortDate = formatIsoToShort(dateKey);
+            const isPeak = dayMiles >= 11;
+            const valClass = isPeak ? 'text-[9px] text-[#154ECD] font-bold' : dayMiles > 0 ? 'text-[9px] text-[#70706B]' : 'text-[9px] text-[#8A8A85]';
+            const dayClass = isPeak ? 'text-[10px] text-[#154ECD] font-geist font-bold' : 'text-[10px] text-[#70706B] font-geist font-medium';
+            const barStyle = dayMiles > 0
+              ? `height: ${Math.max(12, Math.round((dayMiles / maxDayMiles) * 96))}px;`
+              : 'height: 8px;';
+            const barClass = dayMiles > 0
+              ? 'w-full max-w-[24px] rounded-t bg-[#154ECD]'
+              : 'w-full max-w-[24px] rounded-t bg-[#F0F0EC] border border-dashed border-[#DCDCD6]';
+            return `
+              <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                <span class="${valClass}">${dayMiles.toFixed(2)}</span>
+                <div class="${barClass}" style="${barStyle}"></div>
+                <span class="${dayClass}">${shortDate}</span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <!-- Public & Private Comments -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="rounded-lg bg-[#FFFFFF] hairline-border p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h4 class="font-semibold text-xs text-[#080808] tracking-tight">Public Comments — Week ${activeWeek.weekNumber}</h4>
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-geist font-semibold bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]">Visible to Team</span>
+          </div>
+          ${publicComments.length > 0 ? publicComments.map(r => `
+            <div class="p-2.5 rounded bg-[#FAFAF8] hairline-border space-y-1">
+              <div class="flex items-center justify-between text-[10px] font-mono text-[#70706B]">
+                <span class="font-bold text-[#080808]">${formatIsoToShort(r.runDate)} • ${Number(r.mileage || 0).toFixed(2)} mi</span>
+                <span>${escapeHtml(r.workoutType || 'Run')}</span>
+              </div>
+              <p class="text-xs text-[#080808] leading-snug">${escapeHtml(r.publicComment)}</p>
+            </div>
+          `).join('') : `<p class="text-[11px] font-geist text-[#70706B] italic">No public comments logged for Week ${activeWeek.weekNumber}.</p>`}
+        </div>
+
+        <div class="rounded-lg bg-[#FFFFFF] hairline-border p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h4 class="font-semibold text-xs text-[#080808] tracking-tight flex items-center gap-1">
+              <span class="material-symbols-outlined text-[14px] text-[#575757]">lock</span> Private Comments — Week ${activeWeek.weekNumber}
+            </h4>
+            <span class="px-1.5 py-0.5 rounded text-[9px] font-geist font-semibold bg-[#F4F4F2] text-[#575757] border border-[#DCDCD6]">Only You</span>
+          </div>
+          ${athlete.isCurrentViewer ? (
+            privateComments.length > 0 ? privateComments.map(r => `
+              <div class="p-2.5 rounded bg-[#FAFAF8] hairline-border space-y-1">
+                <div class="flex items-center justify-between text-[10px] font-mono text-[#70706B]">
+                  <span class="font-bold text-[#080808]">${formatIsoToShort(r.runDate)} • ${Number(r.mileage || 0).toFixed(2)} mi</span>
+                  <span>${escapeHtml(r.workoutType || 'Run')}</span>
+                </div>
+                <p class="text-xs text-[#080808] leading-snug">${escapeHtml(r.privateComment)}</p>
+              </div>
+            `).join('') : `<p class="text-[11px] font-geist text-[#70706B] italic">No private comments logged for Week ${activeWeek.weekNumber}.</p>`
+          ) : `
+            <div class="p-3 rounded bg-[#FAFAF8] border border-dashed border-[#D1D1CB] flex items-start gap-2 text-[11px] font-geist text-[#70706B]">
+              <span class="material-symbols-outlined text-[15px] text-[#70706B] mt-0.5">lock</span>
+              <span>Private comments are hidden and visible only to <strong class="text-[#080808]">${escapeHtml(athlete.name)}</strong>. Switch "Viewing as" above to preview their private notes.</span>
+            </div>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function formatRelativeTimestamp(isoStr) {
+  if (!isoStr) return '—';
+  const date = new Date(isoStr);
+  if (isNaN(date.getTime())) return '—';
+  const diffMs = Date.now() - date.getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'Yesterday';
+  return `${days}d ago`;
+}
+
 function initApp() {
   initDrawerObserver();
   initKeyboardEscape();
   initTableEventListeners();
   fetchAndRenderAll();
+  if (window.location.hash === '#team-logbook') {
+    window.switchMainView('team-logbook');
+  }
 }
 
 // Auto-run when DOM is ready

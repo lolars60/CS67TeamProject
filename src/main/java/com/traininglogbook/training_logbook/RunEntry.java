@@ -32,6 +32,17 @@ public class RunEntry {
     @Column(length = 1000)
     private String notes;
 
+    // Public comment visible to the entire team on the Team Logbook
+    @Column(length = 1000)
+    private String publicComment;
+
+    // Private comment visible only to the athlete who logged the run
+    @Column(length = 1000)
+    private String privateComment;
+
+    // Timestamp of when this run was last entered or updated
+    private java.time.LocalDateTime updatedAt;
+
     // Default constructor required by JPA
     public RunEntry() {
     }
@@ -150,5 +161,29 @@ public class RunEntry {
 
     public void setNotes(String notes) {
         this.notes = notes;
+    }
+
+    public String getPublicComment() {
+        return publicComment;
+    }
+
+    public void setPublicComment(String publicComment) {
+        this.publicComment = publicComment;
+    }
+
+    public String getPrivateComment() {
+        return privateComment;
+    }
+
+    public void setPrivateComment(String privateComment) {
+        this.privateComment = privateComment;
+    }
+
+    public java.time.LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(java.time.LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }
