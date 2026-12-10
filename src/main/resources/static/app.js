@@ -1,11 +1,16 @@
-// 9STRIDE//OPS — Carter's Training Logbook
+// 9STRIDE//OPS — Multi-Account Training Logbook
 // Thin UI controller: DOM rendering and REST fetch() calls only.
 // All math, shoe totals, and weekly aggregations live in Java (TrainingLogService).
 
-const CURRENT_ATHLETE = 'Carter';
+let CURRENT_ATHLETE = 'Carter';
 const WEEK_START = '2026-08-24';
 const WEEK_END = '2026-08-30';
-const WEEK_GOAL = 55;
+let WEEK_GOAL = 55;
+
+const AUTH_STORAGE_KEY = 'strideops_signed_in_athlete';
+let currentAccount = null;
+let authMode = 'login';
+let authModalForced = false;
 
 const WEEK_DATES = [
   '2026-08-24',
@@ -20,7 +25,6 @@ const WEEK_DATES = [
 let cachedRuns = [];
 let dailyLogsByDate = {};
 let currentInjuryDateIso = WEEK_START;
-let hasAttemptedInitialSeed = false;
 
 const commentDebounceTimers = {};
 let calcDebounceTimer = null;
@@ -312,6 +316,9 @@ window.handleModalDelete = async function() {
 
     window.closeAddRunModal();
     await fetchAndRenderAll();
+    if (teamState.currentView === 'team-logbook' || teamState.athletes.length > 0) {
+      await fetchAndRenderTeamLogbook();
+    }
   } catch (err) {
     console.error('Delete run failed:', err);
     alert('Failed to delete run from backend database.');
@@ -451,6 +458,7 @@ window.saveWeekLog = async function() {
 
 // Fetches runs, daily logs, and summary totals from the Java backend
 async function fetchAndRenderAll() {
+  if (!CURRENT_ATHLETE) return;
   try {
     const query = `athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${WEEK_START}&endDate=${WEEK_END}`;
     const [runsRes, logsRes] = await Promise.all([
@@ -468,12 +476,6 @@ async function fetchAndRenderAll() {
     const runs = await runsRes.json();
     const logs = await logsRes.json();
 
-    if ((!runs || runs.length === 0) && (!logs || logs.length === 0) && !hasAttemptedInitialSeed) {
-      hasAttemptedInitialSeed = true;
-      await seedInitialWeekData();
-      return;
-    }
-
     cachedRuns = runs || [];
     dailyLogsByDate = {};
     (logs || []).forEach(log => {
@@ -484,7 +486,7 @@ async function fetchAndRenderAll() {
 
     renderRuns(cachedRuns);
     renderDailyLogs();
-    await refreshSummary();
+    await Promise.all([refreshSummary(), refreshCurrentAccountStats()]);
   } catch (err) {
     console.error('Error syncing week data:', err);
   }
@@ -504,82 +506,17 @@ async function refreshSummary() {
   }
 }
 
-// Seeds initial Week 1 runs once when database has no entries
-async function seedInitialWeekData() {
-  const initialRuns = [
-    {
-      athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-24',
-      sessionSlot: 'Run 1',
-      mileage: 8.14,
-      pace: '6:45',
-      totalTime: '54:56',
-      workoutType: 'Normal Run',
-      shoe: 'Nike Vomero'
-    },
-    {
-      athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-25',
-      sessionSlot: 'Run 1',
-      mileage: 12.00,
-      pace: '6:40',
-      totalTime: '1:20:00',
-      workoutType: 'Long Run',
-      shoe: 'Nike Vomero'
-    },
-    {
-      athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-26',
-      sessionSlot: 'Run 1',
-      mileage: 9.33,
-      pace: '6:50',
-      totalTime: '1:03:52',
-      workoutType: 'Normal Run',
-      shoe: 'Adidas Adistar'
-    },
-    {
-      athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-27',
-      sessionSlot: 'Run 1',
-      mileage: 7.00,
-      pace: '6:42',
-      totalTime: '46:54',
-      workoutType: 'Normal Run',
-      shoe: 'Adidas Adistar'
-    },
-    {
-      athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-28',
-      sessionSlot: 'Run 1',
-      mileage: 7.84,
-      pace: '6:38',
-      totalTime: '52:00',
-      workoutType: 'Normal Run',
-      shoe: 'Nike Vomero'
-    },
-    {
-      athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-29',
-      sessionSlot: 'Run 1',
-      mileage: 11.51,
-      pace: '6:44',
-      totalTime: '1:17:30',
-      workoutType: 'Workout',
-      shoe: 'Adidas Adistar'
-    }
-  ];
-
+// Fetches live cumulative mileage and XT totals for the signed-in athlete
+async function refreshCurrentAccountStats() {
+  if (!CURRENT_ATHLETE) return;
   try {
-    for (const run of initialRuns) {
-      await fetch('/api/runs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(run)
-      });
+    const res = await fetch(`/api/auth/account?name=${encodeURIComponent(CURRENT_ATHLETE)}`);
+    if (res.ok) {
+      const account = await res.json();
+      applyAccountToUI(account);
     }
-    await fetchAndRenderAll();
   } catch (err) {
-    console.error('Failed to seed initial week runs:', err);
+    console.warn('Could not refresh account cumulative stats:', err);
   }
 }
 
@@ -634,6 +571,7 @@ async function updateDailyLogField(dateIso, updates) {
     const saved = await res.json();
     dailyLogsByDate[dateIso] = { ...dailyLogsByDate[dateIso], id: saved.id };
     await refreshSummary();
+    await refreshCurrentAccountStats();
     return saved;
   } catch (err) {
     console.error('Failed to save daily log:', err);
@@ -1099,6 +1037,10 @@ function initKeyboardEscape() {
     if (e.key === 'Escape') {
       window.closeAddRunModal();
       window.closeInjuryModal();
+      window.closeEditGoalsModal();
+      if (!authModalForced) {
+        window.closeAuthModal();
+      }
       const drawer = document.getElementById('quick-log-drawer');
       if (drawer) drawer.classList.add('translate-x-full');
     }
@@ -1209,6 +1151,10 @@ async function fetchAndRenderTeamLogbook() {
 
     const goalEl = document.getElementById('team-banner-goal');
     if (goalEl) goalEl.textContent = teamState.teamGoal;
+
+    const count = data.athleteCount != null ? data.athleteCount : teamState.athletes.length;
+    const countEl = document.getElementById('team-active-count');
+    if (countEl) countEl.textContent = `${count} Active Athlete${count === 1 ? '' : 's'}`;
 
     renderTeamAthleteList();
   } catch (err) {
@@ -1417,7 +1363,7 @@ function renderExpandedAthletePanel(athlete, activeWeek) {
           ) : `
             <div class="p-3 rounded bg-[#FAFAF8] border border-dashed border-[#D1D1CB] flex items-start gap-2 text-[11px] font-geist text-[#70706B]">
               <span class="material-symbols-outlined text-[15px] text-[#70706B] mt-0.5">lock</span>
-              <span>Private comments are hidden and visible only to <strong class="text-[#080808]">${escapeHtml(athlete.name)}</strong>. Switch "Viewing as" above to preview their private notes.</span>
+              <span>Private comments are hidden and visible only to <strong class="text-[#080808]">${escapeHtml(athlete.name)}</strong>. Sign in as ${escapeHtml(athlete.name)} to view their private notes.</span>
             </div>
           `}
         </div>
@@ -1441,14 +1387,306 @@ function formatRelativeTimestamp(isoStr) {
   return `${days}d ago`;
 }
 
-function initApp() {
+// ==========================================
+// 8. ACCOUNT AUTH & EDITABLE GOALS CONTROLLER
+// ==========================================
+
+function applyAccountToUI(account) {
+  if (!account || !account.name) return;
+
+  currentAccount = account;
+  CURRENT_ATHLETE = account.name;
+  WEEK_GOAL = Number(account.weeklyGoal || 55);
+  teamState.viewer = account.name;
+
+  const initials = account.name.slice(0, 2).toUpperCase();
+  const headerInitials = document.getElementById('header-account-initials');
+  if (headerInitials) headerInitials.textContent = initials;
+
+  const headerName = document.getElementById('header-account-name');
+  if (headerName) headerName.textContent = account.name;
+
+  const eventGroupEl = document.getElementById('logbook-event-group');
+  if (eventGroupEl) eventGroupEl.textContent = account.eventGroup || 'Varsity XC & Track';
+
+  const breadcrumbEl = document.getElementById('logbook-breadcrumb-name');
+  if (breadcrumbEl) breadcrumbEl.textContent = `${account.name}'s Logbook`;
+
+  const mainHeadingEl = document.getElementById('logbook-main-heading');
+  if (mainHeadingEl) mainHeadingEl.textContent = `${account.name}'s Training & Mileage Log`;
+
+  const personalGoalEl = document.getElementById('logbook-personal-goal');
+  if (personalGoalEl) personalGoalEl.textContent = account.personalGoal || 'Set a personal goal for the season';
+
+  const cumMilesEl = document.getElementById('logbook-cumulative-miles');
+  if (cumMilesEl && account.cumulativeMileage != null) {
+    cumMilesEl.textContent = Number(account.cumulativeMileage).toFixed(2);
+  }
+
+  const cumXtEl = document.getElementById('logbook-cumulative-xt');
+  if (cumXtEl && account.cumulativeXtMinutes != null) {
+    cumXtEl.textContent = Number(account.cumulativeXtMinutes).toFixed(1);
+  }
+
+  const weeklyGoalEl = document.getElementById('logbook-weekly-goal-display');
+  if (weeklyGoalEl) weeklyGoalEl.textContent = `${WEEK_GOAL.toFixed(2)} mi`;
+
+  const baselineEl = document.getElementById('logbook-baseline-subtitle');
+  if (baselineEl) baselineEl.textContent = `Daily mileage vs ${WEEK_GOAL.toFixed(0)} mi target baseline`;
+
+  const tableHeadingEl = document.getElementById('logbook-table-heading');
+  if (tableHeadingEl) tableHeadingEl.textContent = `${account.name}'s Daily Training Logbook — Week 1`;
+
+  const tableGoalBadge = document.getElementById('logbook-table-goal-badge');
+  if (tableGoalBadge) tableGoalBadge.textContent = `Mileage Goal: ${WEEK_GOAL.toFixed(2)} mi`;
+
+  const teamSignedInEl = document.getElementById('team-signed-in-name');
+  if (teamSignedInEl) teamSignedInEl.textContent = account.name;
+}
+
+window.openAuthModal = function(mode, forceRequired) {
+  authModalForced = Boolean(forceRequired);
+  window.setAuthMode(mode === 'register' ? 'register' : 'login');
+
+  const form = document.getElementById('auth-form');
+  if (form) form.reset();
+
+  const weeklyGoalInput = document.getElementById('auth-weekly-goal');
+  if (weeklyGoalInput) weeklyGoalInput.value = '50';
+
+  const errEl = document.getElementById('auth-error-msg');
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+
+  const closeBtn = document.getElementById('auth-modal-close-btn');
+  if (closeBtn) closeBtn.classList.toggle('hidden', authModalForced);
+
+  const wrapper = document.getElementById('auth-modal-wrapper');
+  if (wrapper) wrapper.classList.remove('hidden');
+
+  const nameInput = document.getElementById('auth-name');
+  if (nameInput) setTimeout(() => nameInput.focus(), 50);
+};
+
+window.closeAuthModal = function() {
+  if (authModalForced && !currentAccount) return;
+  const wrapper = document.getElementById('auth-modal-wrapper');
+  if (wrapper) wrapper.classList.add('hidden');
+};
+
+window.handleAuthBackdropClick = function() {
+  if (!authModalForced) {
+    window.closeAuthModal();
+  }
+};
+
+window.setAuthMode = function(mode) {
+  authMode = mode === 'register' ? 'register' : 'login';
+  const isRegister = authMode === 'register';
+
+  const loginTab = document.getElementById('auth-tab-login');
+  const regTab = document.getElementById('auth-tab-register');
+  const regFields = document.getElementById('auth-register-fields');
+  const submitBtn = document.getElementById('auth-submit-btn');
+  const starterHint = document.getElementById('auth-starter-hint');
+  const errEl = document.getElementById('auth-error-msg');
+
+  if (loginTab) {
+    loginTab.className = !isRegister
+      ? 'flex-1 py-1.5 rounded text-xs font-geist font-semibold bg-[#154ECD] text-white shadow-sm cursor-pointer'
+      : 'flex-1 py-1.5 rounded text-xs font-geist font-semibold bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hairline-border cursor-pointer';
+  }
+  if (regTab) {
+    regTab.className = isRegister
+      ? 'flex-1 py-1.5 rounded text-xs font-geist font-semibold bg-[#154ECD] text-white shadow-sm cursor-pointer'
+      : 'flex-1 py-1.5 rounded text-xs font-geist font-semibold bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hairline-border cursor-pointer';
+  }
+  if (regFields) regFields.classList.toggle('hidden', !isRegister);
+  if (submitBtn) submitBtn.textContent = isRegister ? 'Create Account & Sign In' : 'Sign In';
+  if (starterHint) starterHint.classList.toggle('hidden', isRegister);
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+};
+
+window.submitAuthForm = async function(event) {
+  if (event) event.preventDefault();
+
+  const nameEl = document.getElementById('auth-name');
+  const passEl = document.getElementById('auth-password');
+  const errEl = document.getElementById('auth-error-msg');
+  const submitBtn = document.getElementById('auth-submit-btn');
+
+  const name = nameEl ? nameEl.value.trim() : '';
+  const password = passEl ? passEl.value : '';
+
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+
+  const isRegister = authMode === 'register';
+  const endpoint = isRegister ? '/api/auth/register' : '/api/auth/login';
+  const payload = isRegister
+    ? {
+        name,
+        password,
+        eventGroup: (document.getElementById('auth-event-group')?.value || '').trim(),
+        personalGoal: (document.getElementById('auth-personal-goal')?.value || '').trim(),
+        weeklyGoal: parseFloat(document.getElementById('auth-weekly-goal')?.value || '50') || 50
+      }
+    : { name, password };
+
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (errEl) {
+        errEl.textContent = data.error || 'Authentication failed. Please check your credentials.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    localStorage.setItem(AUTH_STORAGE_KEY, data.name);
+    authModalForced = false;
+    applyAccountToUI(data);
+    window.closeAuthModal();
+
+    teamState.expandedAthlete = null;
+    await fetchAndRenderAll();
+    if (teamState.currentView === 'team-logbook' || teamState.athletes.length > 0) {
+      await fetchAndRenderTeamLogbook();
+    }
+  } catch (err) {
+    console.error('Auth request failed:', err);
+    if (errEl) {
+      errEl.textContent = 'Could not reach server. Make sure Spring Boot is running.';
+      errEl.classList.remove('hidden');
+    }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+};
+
+window.signOutAccount = function() {
+  localStorage.removeItem(AUTH_STORAGE_KEY);
+  currentAccount = null;
+  window.openAuthModal('login', true);
+};
+
+window.openEditGoalsModal = function() {
+  if (!currentAccount) {
+    window.openAuthModal('login', true);
+    return;
+  }
+
+  const eventEl = document.getElementById('edit-event-group');
+  const weeklyEl = document.getElementById('edit-weekly-goal');
+  const personalEl = document.getElementById('edit-personal-goal');
+  const errEl = document.getElementById('edit-goals-error');
+
+  if (eventEl) eventEl.value = currentAccount.eventGroup || '';
+  if (weeklyEl) weeklyEl.value = currentAccount.weeklyGoal != null ? currentAccount.weeklyGoal : 55;
+  if (personalEl) personalEl.value = currentAccount.personalGoal || '';
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+
+  const wrapper = document.getElementById('edit-goals-modal-wrapper');
+  if (wrapper) wrapper.classList.remove('hidden');
+};
+
+window.closeEditGoalsModal = function() {
+  const wrapper = document.getElementById('edit-goals-modal-wrapper');
+  if (wrapper) wrapper.classList.add('hidden');
+};
+
+window.saveAthleteGoals = async function(event) {
+  if (event) event.preventDefault();
+
+  const eventEl = document.getElementById('edit-event-group');
+  const weeklyEl = document.getElementById('edit-weekly-goal');
+  const personalEl = document.getElementById('edit-personal-goal');
+  const errEl = document.getElementById('edit-goals-error');
+
+  const payload = {
+    name: CURRENT_ATHLETE,
+    eventGroup: eventEl ? eventEl.value.trim() : '',
+    personalGoal: personalEl ? personalEl.value.trim() : '',
+    weeklyGoal: parseFloat(weeklyEl ? weeklyEl.value : '55') || 55
+  };
+
+  try {
+    const res = await fetch('/api/auth/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (errEl) {
+        errEl.textContent = data.error || 'Failed to save goals.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    applyAccountToUI(data);
+    window.closeEditGoalsModal();
+    await refreshSummary();
+    if (teamState.currentView === 'team-logbook' || teamState.athletes.length > 0) {
+      await fetchAndRenderTeamLogbook();
+    }
+  } catch (err) {
+    console.error('Failed to update profile goals:', err);
+    if (errEl) {
+      errEl.textContent = 'Network error while saving goals.';
+      errEl.classList.remove('hidden');
+    }
+  }
+};
+
+async function initApp() {
   initDrawerObserver();
   initKeyboardEscape();
   initTableEventListeners();
-  fetchAndRenderAll();
+
+  const savedName = localStorage.getItem(AUTH_STORAGE_KEY);
+  if (savedName) {
+    try {
+      const res = await fetch(`/api/auth/account?name=${encodeURIComponent(savedName)}`);
+      if (res.ok) {
+        const account = await res.json();
+        applyAccountToUI(account);
+        await fetchAndRenderAll();
+        if (window.location.hash === '#team-logbook') {
+          window.switchMainView('team-logbook');
+        }
+        return;
+      }
+    } catch (err) {
+      console.warn('Could not restore saved session:', err);
+    }
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+  }
+
   if (window.location.hash === '#team-logbook') {
     window.switchMainView('team-logbook');
   }
+  window.openAuthModal('login', true);
 }
 
 // Auto-run when DOM is ready
