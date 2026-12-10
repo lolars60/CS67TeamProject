@@ -2,6 +2,7 @@ package com.traininglogbook.training_logbook;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -12,28 +13,31 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-// REST controller powering the Team Logbook view directly from H2 AthleteAccount and RunEntry tables
+// REST controller powering the Team Logbook view from athlete accounts and run entries
 @RestController
 @RequestMapping("/api/team-logbook")
 public class TeamLogbookController {
 
-    private static final LocalDate SEASON_WEEK1_START = LocalDate.of(2026, 8, 24);
-    private static final int TOTAL_WEEKS = 4;
+    private static final LocalDate SEASON_WEEK1_START = LocalDate.of(2026, 11, 30);
+    private static final int TOTAL_WEEKS = 14;
 
     private final AthleteAccountRepository athleteAccountRepository;
     private final RunEntryRepository runEntryRepository;
     private final TrainingLogService trainingLogService;
     private final TeamDataInitializer teamDataInitializer;
+    private final WeeklyGoalRepository weeklyGoalRepository;
 
     public TeamLogbookController(
             AthleteAccountRepository athleteAccountRepository,
             RunEntryRepository runEntryRepository,
             TrainingLogService trainingLogService,
-            TeamDataInitializer teamDataInitializer) {
+            TeamDataInitializer teamDataInitializer,
+            WeeklyGoalRepository weeklyGoalRepository) {
         this.athleteAccountRepository = athleteAccountRepository;
         this.runEntryRepository = runEntryRepository;
         this.trainingLogService = trainingLogService;
         this.teamDataInitializer = teamDataInitializer;
+        this.weeklyGoalRepository = weeklyGoalRepository;
     }
 
     @GetMapping
@@ -45,50 +49,55 @@ public class TeamLogbookController {
 
         List<AthleteAccount> accounts = athleteAccountRepository.findAll();
         List<Map<String, Object>> athleteCards = new ArrayList<>();
+        int currentWeek = getCurrentSeasonWeek();
 
         for (AthleteAccount account : accounts) {
-            boolean isViewer = account.getName().equalsIgnoreCase(viewer);
+            String athleteName = account.getName();
+            boolean isViewer = athleteName.equalsIgnoreCase(viewer);
             double weeklyGoal = account.getWeeklyGoal() != null ? account.getWeeklyGoal() : 55.0;
-            List<RunEntry> allRuns = runEntryRepository.findByAthleteName(account.getName());
+            List<RunEntry> allRuns = runEntryRepository.findByAthleteName(athleteName);
+            Map<Integer, Double> savedGoals = new LinkedHashMap<>();
+            weeklyGoalRepository.findByAthleteName(athleteName).forEach(goal ->
+                    savedGoals.put(goal.getWeekNumber(), goal.getMileageGoal()));
 
             double cumulativeMileage = trainingLogService.roundTwoDecimals(
                     allRuns.stream()
-                            .mapToDouble(r -> r.getMileage() != null ? r.getMileage() : 0.0)
+                            .mapToDouble(run -> run.getMileage() != null ? run.getMileage() : 0.0)
                             .sum());
 
             LocalDateTime latestRunUpdate = allRuns.stream()
-                    .map(r -> r.getUpdatedAt() != null
-                            ? r.getUpdatedAt()
-                            : (r.getRunDate() != null ? r.getRunDate().atTime(17, 0) : LocalDateTime.MIN))
+                    .map(run -> run.getUpdatedAt() != null
+                            ? run.getUpdatedAt()
+                            : (run.getRunDate() != null ? run.getRunDate().atTime(17, 0) : LocalDateTime.MIN))
                     .max(Comparator.naturalOrder())
                     .orElse(LocalDateTime.MIN);
-
             LocalDateTime accountUpdate = account.getUpdatedAt() != null
                     ? account.getUpdatedAt()
                     : (account.getCreatedAt() != null ? account.getCreatedAt() : LocalDateTime.now().minusDays(7));
-
             LocalDateTime lastUpdated = latestRunUpdate.isAfter(accountUpdate) ? latestRunUpdate : accountUpdate;
 
             List<Map<String, Object>> weeksData = new ArrayList<>();
-            double week1Total = 0.0;
+            double currentWeekTotal = 0.0;
 
-            for (int w = 1; w <= TOTAL_WEEKS; w++) {
-                LocalDate wStart = SEASON_WEEK1_START.plusWeeks(w - 1L);
-                LocalDate wEnd = wStart.plusDays(6);
-
+            for (int week = 1; week <= TOTAL_WEEKS; week++) {
+                LocalDate weekStart = SEASON_WEEK1_START.plusWeeks(week - 1L);
+                LocalDate weekEnd = weekStart.plusDays(6);
+                double weekGoal = savedGoals.getOrDefault(week, weeklyGoal);
                 WeeklySummary summary = trainingLogService.calculateWeeklySummary(
-                        account.getName(), wStart, wEnd, weeklyGoal);
+                        athleteName, weekStart, weekEnd, weekGoal);
 
-                if (w == 1) {
-                    week1Total = summary.getTotalMileage();
+                if (week == currentWeek) {
+                    currentWeekTotal = summary.getTotalMileage();
                 }
 
                 List<RunEntry> weekRuns = allRuns.stream()
-                        .filter(r -> r.getRunDate() != null
-                                && !r.getRunDate().isBefore(wStart)
-                                && !r.getRunDate().isAfter(wEnd))
+                        .filter(run -> run.getRunDate() != null
+                                && !run.getRunDate().isBefore(weekStart)
+                                && !run.getRunDate().isAfter(weekEnd))
                         .sorted(Comparator.comparing(RunEntry::getRunDate)
-                                .thenComparing(RunEntry::getSessionSlot, Comparator.nullsLast(Comparator.naturalOrder())))
+                                .thenComparing(
+                                        RunEntry::getSessionSlot,
+                                        Comparator.nullsLast(Comparator.naturalOrder())))
                         .toList();
 
                 List<Map<String, Object>> sanitizedRuns = new ArrayList<>();
@@ -103,17 +112,17 @@ public class TeamLogbookController {
                     runDto.put("workoutType", run.getWorkoutType());
                     runDto.put("shoe", run.getShoe());
                     runDto.put("publicComment", normalizeText(run.getPublicComment()));
-                    // Enforce privacy server-side: private comments are ONLY returned to the signed-in owner
                     runDto.put("privateComment", isViewer ? normalizeText(run.getPrivateComment()) : null);
                     runDto.put("hasPrivateComment", normalizeText(run.getPrivateComment()) != null);
                     sanitizedRuns.add(runDto);
                 }
 
                 Map<String, Object> weekDto = new LinkedHashMap<>();
-                weekDto.put("weekNumber", w);
-                weekDto.put("startDate", wStart.toString());
-                weekDto.put("endDate", wEnd.toString());
+                weekDto.put("weekNumber", week);
+                weekDto.put("startDate", weekStart.toString());
+                weekDto.put("endDate", weekEnd.toString());
                 weekDto.put("totalMileage", summary.getTotalMileage());
+                weekDto.put("weeklyGoal", weekGoal);
                 weekDto.put("averagePace", summary.getAveragePace());
                 weekDto.put("dailyTotals", summary.getDailyTotals());
                 weekDto.put("runs", sanitizedRuns);
@@ -121,13 +130,13 @@ public class TeamLogbookController {
             }
 
             Map<String, Object> card = new LinkedHashMap<>();
-            card.put("name", account.getName());
+            card.put("name", athleteName);
             card.put("eventGroup", account.getEventGroup());
             card.put("personalGoal", account.getPersonalGoal());
             card.put("teamGoal", TeamDataInitializer.SHARED_TEAM_GOAL);
             card.put("weeklyGoal", weeklyGoal);
             card.put("cumulativeMileage", cumulativeMileage);
-            card.put("weeklyMileage", week1Total);
+            card.put("weeklyMileage", currentWeekTotal);
             card.put("lastUpdated", lastUpdated.toString());
             card.put("isCurrentViewer", isViewer);
             card.put("weeks", weeksData);
@@ -136,16 +145,17 @@ public class TeamLogbookController {
 
         switch (sort == null ? "recentlyUpdated" : sort) {
             case "cumulativeMileage" -> athleteCards.sort(
-                    Comparator.comparingDouble((Map<String, Object> a) -> (Double) a.get("cumulativeMileage"))
-                            .reversed());
+                    Comparator.comparingDouble((Map<String, Object> athlete) ->
+                            (Double) athlete.get("cumulativeMileage")).reversed());
             case "weeklyMileage" -> athleteCards.sort(
-                    Comparator.comparingDouble((Map<String, Object> a) -> (Double) a.get("weeklyMileage"))
-                            .reversed());
+                    Comparator.comparingDouble((Map<String, Object> athlete) ->
+                            (Double) athlete.get("weeklyMileage")).reversed());
             case "name" -> athleteCards.sort(
-                    Comparator.comparing((Map<String, Object> a) -> ((String) a.get("name")).toLowerCase()));
+                    Comparator.comparing((Map<String, Object> athlete) ->
+                            ((String) athlete.get("name")).toLowerCase()));
             default -> athleteCards.sort(
-                    Comparator.comparing((Map<String, Object> a) -> LocalDateTime.parse((String) a.get("lastUpdated")))
-                            .reversed());
+                    Comparator.comparing((Map<String, Object> athlete) ->
+                            LocalDateTime.parse((String) athlete.get("lastUpdated"))).reversed());
         }
 
         Map<String, Object> response = new LinkedHashMap<>();
@@ -153,8 +163,15 @@ public class TeamLogbookController {
         response.put("viewer", viewer);
         response.put("sort", sort);
         response.put("athleteCount", athleteCards.size());
+        response.put("currentDate", LocalDate.now().toString());
+        response.put("currentWeek", currentWeek);
         response.put("athletes", athleteCards);
         return response;
+    }
+
+    private int getCurrentSeasonWeek() {
+        long weekNumber = ChronoUnit.WEEKS.between(SEASON_WEEK1_START, LocalDate.now()) + 1;
+        return (int) Math.min(TOTAL_WEEKS, Math.max(1, weekNumber));
     }
 
     private String normalizeText(String text) {
