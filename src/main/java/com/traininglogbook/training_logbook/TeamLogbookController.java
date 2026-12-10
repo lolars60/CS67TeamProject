@@ -19,7 +19,7 @@ public class TeamLogbookController {
 
     private static final String SHARED_TEAM_GOAL = "Win Conference Championship";
     private static final LocalDate SEASON_WEEK1_START = LocalDate.of(2026, 8, 24);
-    private static final int TOTAL_WEEKS = 4;
+    private static final int TOTAL_WEEKS = 8;
 
     private record AthleteProfile(
             String name,

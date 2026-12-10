@@ -16,5 +16,5 @@ public interface RunEntryRepository extends JpaRepository<RunEntry, Long> {
     List<RunEntry> findByAthleteNameAndRunDateBetween(String athleteName, LocalDate startDate, LocalDate endDate);
 
     // Filters all runs for a single athlete
-    List<RunEntry> findByAthleteName(String athleteName);
+    List<RunEntry> findByAthleteName(String athleteName); 
 }

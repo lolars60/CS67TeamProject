@@ -2,7 +2,7 @@ package com.traininglogbook.training_logbook;
 
 import java.util.Map;
 
-// Holds the weekly stats returned by GET /api/runs/summary
+// Holds the weekly stats returned by GET /api/runs/summary  to send to browser as html
 public class WeeklySummary {
 
     private double totalMileage;
