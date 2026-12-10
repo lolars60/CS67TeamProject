@@ -3,11 +3,12 @@
 // All math, shoe totals, and weekly aggregations live in Java (TrainingLogService).
 
 const CURRENT_ATHLETE = 'Carter';
-const SEASON_START = '2026-08-24';
-const TOTAL_WEEKS = 8;
-const WEEK_GOAL = 55;
+const SEASON_START = '2026-11-30';
+const TOTAL_WEEKS = 14;
+const DEFAULT_WEEK_GOAL = 55;
 
 let currentWeekNumber = 1;
+let weeklyGoalsByWeek = {};
 let cachedRuns = [];
 let dailyLogsByDate = {};
 let currentInjuryDateIso = SEASON_START;
@@ -37,13 +38,111 @@ function getWeekRange(weekNumber) {
   };
 }
 
+function getGoalForWeek(weekNumber = currentWeekNumber) {
+  return weeklyGoalsByWeek[weekNumber] !== undefined
+    ? weeklyGoalsByWeek[weekNumber]
+    : DEFAULT_WEEK_GOAL;
+}
+
+async function loadWeeklyGoals() {
+  const response = await fetch(`/api/weekly-goals?athleteName=${encodeURIComponent(CURRENT_ATHLETE)}`);
+  if (!response.ok) {
+    throw new Error(`GET /api/weekly-goals failed: ${response.status}`);
+  }
+  const goals = await response.json();
+  weeklyGoalsByWeek = goals && typeof goals === 'object' ? goals : {};
+  syncWeeklyGoalDisplay();
+}
+
+function syncWeeklyGoalDisplay(weekNumber = currentWeekNumber) {
+  const goal = getGoalForWeek(weekNumber);
+  const input = document.getElementById('weekly-goal-input');
+  if (input) input.value = goal;
+
+  const subtitle = document.getElementById('chart-goal-subtitle');
+  if (subtitle) subtitle.textContent = `Daily mileage vs ${goal} mi target baseline`;
+
+  const badge = document.getElementById('table-goal-badge');
+  if (badge) badge.textContent = `Mileage Goal: ${Number(goal).toFixed(2)} mi`;
+}
+
+window.saveWeeklyGoal = async function(rawValue) {
+  const goal = parseFloat(rawValue);
+  if (!Number.isFinite(goal) || goal < 0) {
+    syncWeeklyGoalDisplay(currentWeekNumber);
+    return;
+  }
+
+  const weekNumber = currentWeekNumber;
+  const hadPreviousGoal = Object.prototype.hasOwnProperty.call(weeklyGoalsByWeek, weekNumber);
+  const previousGoal = weeklyGoalsByWeek[weekNumber];
+  weeklyGoalsByWeek[weekNumber] = goal;
+  syncWeeklyGoalDisplay(weekNumber);
+
+  try {
+    const response = await fetch('/api/weekly-goals', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        athleteName: CURRENT_ATHLETE,
+        weekNumber,
+        mileageGoal: goal
+      })
+    });
+    if (!response.ok) {
+      const message = await response.text();
+      throw new Error(`PUT /api/weekly-goals failed: ${response.status} ${message}`);
+    }
+
+    const savedGoal = await response.json();
+    weeklyGoalsByWeek[weekNumber] = savedGoal.mileageGoal;
+    if (weekNumber === currentWeekNumber) {
+      syncWeeklyGoalDisplay(weekNumber);
+    }
+    await refreshSummary();
+    if (teamState.athletes.length > 0) {
+      await fetchAndRenderTeamLogbook();
+    }
+  } catch (error) {
+    if (hadPreviousGoal) {
+      weeklyGoalsByWeek[weekNumber] = previousGoal;
+    } else {
+      delete weeklyGoalsByWeek[weekNumber];
+    }
+    if (weekNumber === currentWeekNumber) {
+      syncWeeklyGoalDisplay(weekNumber);
+    }
+    console.error('Failed to save weekly goal:', error);
+    alert(`Failed to save this weekly mileage goal: ${error.message}`);
+  }
+};
+
+function getTodayIso() {
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function getCurrentSeasonWeek(dateIso = getTodayIso()) {
+  const [year, month, day] = dateIso.split('-').map(Number);
+  const targetUtcMs = Date.UTC(year, month - 1, day);
+  const [seasonYear, seasonMonth, seasonDay] = SEASON_START.split('-').map(Number);
+  const seasonStartUtcMs = Date.UTC(seasonYear, seasonMonth - 1, seasonDay);
+  const weekNumber = Math.floor((targetUtcMs - seasonStartUtcMs) / (7 * 86400000)) + 1;
+  return Math.min(TOTAL_WEEKS, Math.max(1, weekNumber));
+}
+
 // ==========================================
 // 1. GLOBAL WINDOW-ATTACHED MODAL & WEEK HANDLERS
 // ==========================================
 
 // Opens the Add Run modal and pre-fills date/slot/athlete
 window.openAddRunModal = function(arg1, arg2, athleteOverride) {
-  let defaultDate = getWeekRange(currentWeekNumber).startDate;
+  const activeWeek = getWeekRange(currentWeekNumber);
+  const todayIso = getTodayIso();
+  let defaultDate = activeWeek.dates.includes(todayIso) ? todayIso : activeWeek.startDate;
   let defaultSlot = 'Run 1';
   const targetAthlete = (typeof athleteOverride === 'string' && athleteOverride.trim())
     ? athleteOverride.trim()
@@ -280,6 +379,12 @@ window.saveRun = async function(event) {
     privateComment: privateComment || null
   };
 
+  const filledMetrics = [milesInput && milesInput.value.trim(), paceStr, timeStr].filter(Boolean).length;
+  if ((!Number.isFinite(payload.mileage) || payload.mileage <= 0) && filledMetrics < 2) {
+    alert('Enter a positive mileage or fill in at least two of mileage, pace, and total time.');
+    return;
+  }
+
   try {
     const url = runId ? `/api/runs/${runId}` : '/api/runs';
     const method = runId ? 'PUT' : 'POST';
@@ -291,10 +396,30 @@ window.saveRun = async function(event) {
     });
 
     if (!res.ok) {
-      throw new Error(`Failed to save run: ${res.status}`);
+      const errorMessage = await res.text();
+      throw new Error(`Failed to save run (HTTP ${res.status}): ${errorMessage || 'No response message.'}`);
     }
 
     window.closeAddRunModal();
+
+    let targetWeek = null;
+    for (let weekNumber = 1; weekNumber <= TOTAL_WEEKS; weekNumber++) {
+      const week = getWeekRange(weekNumber);
+      if (payload.runDate >= week.startDate && payload.runDate <= week.endDate) {
+        targetWeek = week;
+        break;
+      }
+    }
+
+    if (targetWeek && targetWeek.weekNumber !== currentWeekNumber) {
+      currentWeekNumber = targetWeek.weekNumber;
+      updateWeekChrome(targetWeek);
+      renderWeekTableSkeleton(targetWeek.dates);
+      renderWeeklyChartSkeleton(targetWeek.dates);
+    } else if (!targetWeek) {
+      alert(`Run saved for ${payload.runDate}, outside the displayed season range (${SEASON_START} to ${getWeekRange(TOTAL_WEEKS).endDate}).`);
+    }
+
     await fetchAndRenderAll();
     if (teamState.currentView === 'team-logbook' || teamState.athletes.length > 0) {
       teamState.expandedAthlete = targetAthlete;
@@ -302,7 +427,7 @@ window.saveRun = async function(event) {
     }
   } catch (err) {
     console.error('Save run failed:', err);
-    alert('Failed to save run to backend database. Please check console.');
+    alert(`Failed to save run to backend database. ${err.message || 'Please check console.'}`);
   }
 };
 
@@ -490,22 +615,39 @@ window.selectWeek = async function(weekNumber) {
   await fetchAndRenderAll();
 };
 
-// Steps backward or forward across the 8-week season
+// Steps through the season
 window.stepWeek = function(delta) {
   const targetWeek = Math.min(TOTAL_WEEKS, Math.max(1, currentWeekNumber + (Number(delta) || 0)));
   return window.selectWeek(targetWeek);
 };
 
+window.goToCurrentWeek = function() {
+  return window.selectWeek(getCurrentSeasonWeek());
+};
+
+function renderWeekTabsBanner() {
+  const banner = document.getElementById('week-tabs-banner');
+  if (!banner) return;
+
+  const currentSeasonWeek = getCurrentSeasonWeek();
+  banner.innerHTML = Array.from({ length: TOTAL_WEEKS }, (_, index) => {
+    const weekNumber = index + 1;
+    const isActive = weekNumber === currentWeekNumber;
+    const buttonClass = isActive
+      ? 'px-3 py-1 rounded text-[11px] font-mono font-bold bg-[#154ECD] text-white shadow-sm cursor-pointer'
+      : 'px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors cursor-pointer';
+    const currentMarker = weekNumber === currentSeasonWeek
+      ? `<span class="ml-1 text-[9px] ${isActive ? 'text-white/80' : 'text-[#154ECD]'}" title="Current week">•</span>`
+      : '';
+    return `<button type="button" data-week="${weekNumber}" onclick="selectWeek(${weekNumber})" class="${buttonClass}">Week ${weekNumber}${currentMarker}</button>`;
+  }).join('');
+}
+
 // Syncs active tab highlights, prev/next buttons, and week headings
 function updateWeekChrome(activeWeek) {
   const wk = activeWeek || getWeekRange(currentWeekNumber);
 
-  document.querySelectorAll('#week-tabs-banner button[data-week]').forEach(btn => {
-    const isActive = Number(btn.dataset.week) === wk.weekNumber;
-    btn.className = isActive
-      ? 'px-3 py-1 rounded text-[11px] font-mono font-bold bg-[#154ECD] text-white shadow-sm cursor-pointer'
-      : 'px-3 py-1 rounded text-[11px] font-mono font-medium bg-[#FAFAF8] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border transition-colors cursor-pointer';
-  });
+  renderWeekTabsBanner();
 
   const rangeEl = document.getElementById('table-week-range');
   if (rangeEl) {
@@ -529,6 +671,7 @@ function updateWeekChrome(activeWeek) {
 
   const saveBtnEl = document.getElementById('save-week-btn');
   if (saveBtnEl) saveBtnEl.textContent = `Save Week ${wk.weekNumber} Log`;
+  syncWeeklyGoalDisplay(wk.weekNumber);
 }
 
 // ==========================================
@@ -540,10 +683,17 @@ async function fetchAndRenderAll() {
   const activeWeek = getWeekRange(currentWeekNumber);
   try {
     const query = `athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${activeWeek.startDate}&endDate=${activeWeek.endDate}`;
-    const [runsRes, logsRes] = await Promise.all([
+    const shouldCheckInitialSeed = !hasAttemptedInitialSeed;
+    hasAttemptedInitialSeed = true;
+    const seasonEnd = getWeekRange(TOTAL_WEEKS).endDate;
+    const requests = [
       fetch(`/api/runs?${query}`),
       fetch(`/api/daily-logs?${query}`)
-    ]);
+    ];
+    if (shouldCheckInitialSeed) {
+      requests.push(fetch(`/api/runs?athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${SEASON_START}&endDate=${seasonEnd}`));
+    }
+    const [runsRes, logsRes, seasonRunsRes] = await Promise.all(requests);
 
     if (!runsRes.ok) {
       throw new Error(`GET /api/runs failed: ${runsRes.status}`);
@@ -555,15 +705,15 @@ async function fetchAndRenderAll() {
     const runs = await runsRes.json();
     const logs = await logsRes.json();
 
-    if (
-      currentWeekNumber === 1 &&
-      (!runs || runs.length === 0) &&
-      (!logs || logs.length === 0) &&
-      !hasAttemptedInitialSeed
-    ) {
-      hasAttemptedInitialSeed = true;
-      await seedInitialWeekData();
-      return;
+    if (shouldCheckInitialSeed) {
+      if (!seasonRunsRes.ok) {
+        throw new Error(`GET /api/runs season check failed: ${seasonRunsRes.status}`);
+      }
+      const seasonRuns = await seasonRunsRes.json();
+      if (!seasonRuns || seasonRuns.length === 0) {
+        await seedInitialWeekData();
+        return;
+      }
     }
 
     cachedRuns = runs || [];
@@ -586,9 +736,10 @@ async function fetchAndRenderAll() {
 async function refreshSummary() {
   const activeWeek = getWeekRange(currentWeekNumber);
   const seasonEnd = getWeekRange(TOTAL_WEEKS).endDate;
+  const weeklyGoal = getGoalForWeek(currentWeekNumber);
   try {
-    const weekUrl = `/api/runs/summary?athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${activeWeek.startDate}&endDate=${activeWeek.endDate}&goal=${WEEK_GOAL}`;
-    const seasonUrl = `/api/runs/summary?athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${SEASON_START}&endDate=${seasonEnd}&goal=${WEEK_GOAL}`;
+    const weekUrl = `/api/runs/summary?athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${activeWeek.startDate}&endDate=${activeWeek.endDate}&goal=${weeklyGoal}`;
+    const seasonUrl = `/api/runs/summary?athleteName=${encodeURIComponent(CURRENT_ATHLETE)}&startDate=${SEASON_START}&endDate=${seasonEnd}&goal=${weeklyGoal}`;
     const [weekRes, seasonRes] = await Promise.all([
       fetch(weekUrl),
       fetch(seasonUrl)
@@ -607,12 +758,12 @@ async function refreshSummary() {
   }
 }
 
-// Seeds initial Week 1 runs once when database has no entries
+// Seeds sample runs once when the season has no entries
 async function seedInitialWeekData() {
   const initialRuns = [
     {
       athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-24',
+      runDate: '2026-11-30',
       sessionSlot: 'Run 1',
       mileage: 8.14,
       pace: '6:45',
@@ -622,7 +773,7 @@ async function seedInitialWeekData() {
     },
     {
       athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-25',
+      runDate: '2026-12-01',
       sessionSlot: 'Run 1',
       mileage: 12.00,
       pace: '6:40',
@@ -632,7 +783,7 @@ async function seedInitialWeekData() {
     },
     {
       athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-26',
+      runDate: '2026-12-02',
       sessionSlot: 'Run 1',
       mileage: 9.33,
       pace: '6:50',
@@ -642,7 +793,7 @@ async function seedInitialWeekData() {
     },
     {
       athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-27',
+      runDate: '2026-12-03',
       sessionSlot: 'Run 1',
       mileage: 7.00,
       pace: '6:42',
@@ -652,7 +803,7 @@ async function seedInitialWeekData() {
     },
     {
       athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-28',
+      runDate: '2026-12-04',
       sessionSlot: 'Run 1',
       mileage: 7.84,
       pace: '6:38',
@@ -662,13 +813,43 @@ async function seedInitialWeekData() {
     },
     {
       athleteName: CURRENT_ATHLETE,
-      runDate: '2026-08-29',
+      runDate: '2026-12-05',
       sessionSlot: 'Run 1',
       mileage: 11.51,
       pace: '6:44',
       totalTime: '1:17:30',
       workoutType: 'Workout',
       shoe: 'Adidas Adistar'
+    },
+    {
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-12-07',
+      sessionSlot: 'Run 1',
+      mileage: 8.25,
+      pace: '6:48',
+      totalTime: '56:06',
+      workoutType: 'Normal Run',
+      shoe: 'Nike Vomero'
+    },
+    {
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-12-08',
+      sessionSlot: 'Run 1',
+      mileage: 10.50,
+      pace: '6:22',
+      totalTime: '1:06:51',
+      workoutType: 'Workout',
+      shoe: 'Adidas Adistar'
+    },
+    {
+      athleteName: CURRENT_ATHLETE,
+      runDate: '2026-12-09',
+      sessionSlot: 'Run 1',
+      mileage: 7.00,
+      pace: '7:05',
+      totalTime: '49:35',
+      workoutType: 'Recovery',
+      shoe: 'Nike Vomero'
     }
   ];
 
@@ -756,6 +937,7 @@ function renderWeekTableSkeleton(dates) {
   if (!tbody) return;
 
   const weekDates = dates || getWeekRange(currentWeekNumber).dates;
+  const todayIso = getTodayIso();
   const xtOptions = ['None', 'Bike', 'Swim', 'Elliptical', 'Arc Trainer', 'Other']
     .map(opt => `<option value="${opt}">${opt}</option>`)
     .join('');
@@ -767,13 +949,14 @@ function renderWeekTableSkeleton(dates) {
       ? 'border-b-2 border-[#080808]'
       : 'border-b-2 border-[#080808]/20';
     const isSunday = idx === 6;
+    const isToday = dateStr === todayIso;
     const label1Class = isSunday
       ? 'py-1.5 px-2 text-center font-geist text-[10px] text-[#70706B] bg-[#FAFAF8] border-r border-[#DCDCD6]'
       : 'py-1.5 px-2 text-center font-geist text-[10px] text-[#154ECD] font-semibold bg-[#EEF3FD]/40 border-r border-[#DCDCD6]';
 
     return `
       <tr class="hover:bg-[#FAFAF8] transition-colors">
-        <td class="py-2.5 px-3 text-center font-mono font-bold text-[#080808] border-r border-[#DCDCD6]" rowspan="2">${shortDate}</td>
+        <td class="py-2.5 px-3 text-center font-mono font-bold border-r border-[#DCDCD6] ${isToday ? 'bg-[#EEF3FD]/70 text-[#154ECD]' : 'text-[#080808]'}" rowspan="2">${shortDate}${isToday ? '<span class="block mt-0.5 text-[8px] font-geist font-semibold tracking-wide">TODAY</span>' : ''}</td>
         <td class="py-1.5 px-2 border-r border-[#DCDCD6] align-top" rowspan="2"><textarea class="w-full bg-transparent text-[11px] text-[#575757] border border-transparent hover:border-[#DCDCD6] focus:border-[#154ECD] focus:bg-white rounded p-1 resize-none outline-none transition-colors" rows="2" placeholder="Add daily reflection..." data-date="${dateStr}" data-field="dailyComment"></textarea></td>
         <td class="py-2.5 px-2 text-center border-r border-[#DCDCD6]" rowspan="2">
           <div class="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#FAFAF8] text-[#70706B] border border-[#DCDCD6] transition-colors" data-date="${dateStr}" data-field="sleepPill">
@@ -784,7 +967,7 @@ function renderWeekTableSkeleton(dates) {
         <td class="py-2.5 px-2 text-center border-r border-[#DCDCD6]" rowspan="2"><input class="rounded border-[#DCDCD6] text-[#154ECD] focus:ring-[#154ECD] h-4 w-4 cursor-pointer" type="checkbox" data-date="${dateStr}" data-field="coreDone"></td>
         <td class="py-2.5 px-2 text-center border-r border-[#DCDCD6]" rowspan="2"><input class="rounded border-[#DCDCD6] text-[#154ECD] focus:ring-[#154ECD] h-4 w-4 cursor-pointer" type="checkbox" data-date="${dateStr}" data-field="liftDone"></td>
         <td class="${label1Class}">Run 1</td>
-        <td class="py-1.5 px-3 border-r border-[#DCDCD6]" id="slot-${slotKey}-1" data-date="${dateStr}" data-slot="Run 1" data-field="runDetails"></td>
+        <td class="py-1.5 px-3 border-r border-[#DCDCD6] cursor-pointer" id="slot-${slotKey}-1" data-date="${dateStr}" data-slot="Run 1" data-field="runDetails">${createEmptySlotHtml(dateStr, 'Run 1')}</td>
         <td class="py-1.5 px-3 border-r border-[#DCDCD6] text-[11px] font-medium text-[#080808]" data-date="${dateStr}" data-slot="Run 1" data-field="shoe">—</td>
         <td class="${label1Class}">Session 1</td>
         <td class="py-1.5 px-1.5 border-r border-[#DCDCD6]">
@@ -804,7 +987,7 @@ function renderWeekTableSkeleton(dates) {
       </tr>
       <tr class="hover:bg-[#FAFAF8] transition-colors ${row2Border}">
         <td class="py-1.5 px-2 text-center font-geist text-[10px] text-[#70706B] bg-[#FAFAF8] border-r border-[#DCDCD6]">Run 2</td>
-        <td class="py-1.5 px-3 border-r border-[#DCDCD6]" id="slot-${slotKey}-2" data-date="${dateStr}" data-slot="Run 2" data-field="runDetails"></td>
+        <td class="py-1.5 px-3 border-r border-[#DCDCD6] cursor-pointer" id="slot-${slotKey}-2" data-date="${dateStr}" data-slot="Run 2" data-field="runDetails">${createEmptySlotHtml(dateStr, 'Run 2')}</td>
         <td class="py-1.5 px-3 text-[#8A8A85] text-[10px] font-geist border-r border-[#DCDCD6]" data-date="${dateStr}" data-slot="Run 2" data-field="shoe">—</td>
         <td class="py-1.5 px-2 text-center font-geist text-[10px] text-[#70706B] bg-[#FAFAF8] border-r border-[#DCDCD6]">Session 2</td>
         <td class="py-1.5 px-1.5 border-r border-[#DCDCD6]">
@@ -822,13 +1005,18 @@ function renderWeeklyChartSkeleton(dates) {
   if (!chartEl) return;
 
   const weekDates = dates || getWeekRange(currentWeekNumber).dates;
-  chartEl.innerHTML = weekDates.map(dateStr => `
-    <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end">
-      <span class="text-[9px] text-[#8A8A85]" data-chart-val="${dateStr}">0.00</span>
-      <div class="w-full max-w-[24px] rounded-t bg-[#F0F0EC] border border-dashed border-[#DCDCD6]" style="height: 8px;" data-chart-bar="${dateStr}"></div>
-      <span class="text-[10px] text-[#70706B] font-geist font-medium" data-chart-label="${dateStr}">${formatIsoToShort(dateStr)}</span>
-    </div>
-  `).join('');
+  const highlightToday = currentWeekNumber === getCurrentSeasonWeek();
+  const todayIso = getTodayIso();
+  chartEl.innerHTML = weekDates.map(dateStr => {
+    const isToday = highlightToday && dateStr === todayIso;
+    return `
+      <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+        <span class="text-[9px] text-[#8A8A85]" data-chart-val="${dateStr}">0.00</span>
+        <div class="w-full max-w-[24px] rounded-t bg-[#F0F0EC] border border-dashed border-[#DCDCD6]" style="height: 8px;" data-chart-bar="${dateStr}"></div>
+        <span class="text-[10px] ${isToday ? 'text-[#154ECD] underline underline-offset-2' : 'text-[#70706B]'} font-geist ${isToday ? 'font-bold' : 'font-medium'}" data-chart-label="${dateStr}">${formatIsoToShort(dateStr)}${isToday ? ' •' : ''}</span>
+      </div>
+    `;
+  }).join('');
 }
 
 // Renders run details and shoe names into Run 1 and Run 2 cells without touching Daily Comments
@@ -976,6 +1164,7 @@ function renderWeeklySummary(summary, dates) {
   if (!summary) return;
 
   const weekDates = dates || getWeekRange(currentWeekNumber).dates;
+  const weeklyGoal = getGoalForWeek(currentWeekNumber);
   const totalMiles = Number(summary.totalMileage || 0);
   const avgPaceStr = summary.averagePace || '--:--';
 
@@ -984,7 +1173,7 @@ function renderWeeklySummary(summary, dates) {
 
   const goalDiffEl = document.getElementById('weekly-goal-diff');
   if (goalDiffEl) {
-    const diff = totalMiles - WEEK_GOAL;
+    const diff = totalMiles - weeklyGoal;
     if (diff >= 0) {
       goalDiffEl.textContent = `+${diff.toFixed(2)} mi over goal`;
       goalDiffEl.className = 'px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]';
@@ -1044,6 +1233,8 @@ function renderWeeklySummary(summary, dates) {
   const dailyTotals = summary.dailyTotals || {};
   const dailyValues = Object.values(dailyTotals);
   const maxDayMiles = dailyValues.length > 0 ? Math.max(...dailyValues, 12.0) : 12.0;
+  const todayIso = getTodayIso();
+  const highlightToday = currentWeekNumber === getCurrentSeasonWeek();
 
   weekDates.forEach(dateStr => {
     const valEl = document.querySelector(`[data-chart-val="${dateStr}"]`);
@@ -1063,9 +1254,13 @@ function renderWeeklySummary(summary, dates) {
     }
 
     if (labelEl) {
-      labelEl.className = isPeak
+      const isToday = highlightToday && dateStr === todayIso;
+      labelEl.className = isToday
+        ? 'text-[10px] text-[#154ECD] font-geist font-bold underline underline-offset-2'
+        : isPeak
         ? 'text-[10px] text-[#154ECD] font-geist font-bold'
         : 'text-[10px] text-[#70706B] font-geist font-medium';
+      labelEl.textContent = `${formatIsoToShort(dateStr)}${isToday ? ' •' : ''}`;
     }
 
     if (barEl) {
@@ -1176,6 +1371,18 @@ function createEmptySlotHtml(dateStr, slotName) {
 
 // Wires delegated listeners for inline comments, sleep, checkboxes, and cross-training controls
 function initTableEventListeners() {
+  document.addEventListener('click', event => {
+    const target = event.target;
+    if (!target || typeof target.closest !== 'function') return;
+
+    const cell = target.closest('td[data-field="runDetails"]');
+    if (!cell ||
+      target.closest('[onclick^="openEditRunModal"]') ||
+      target.closest('[onclick^="openAddRunModal"]')) return;
+
+    window.openAddRunModal(cell.dataset.date, cell.dataset.slot);
+  });
+
   document.addEventListener('input', event => {
     const target = event.target;
     if (!target || !target.dataset) return;
@@ -1260,7 +1467,8 @@ function normalizeDateToIso(dateStr) {
   if (parts.length === 2) {
     const m = parts[0].padStart(2, '0');
     const d = parts[1].padStart(2, '0');
-    return `2026-${m}-${d}`;
+    const year = Number(parts[0]) >= 11 ? 2026 : 2027;
+    return `${year}-${m}-${d}`;
   } else if (parts.length === 3) {
     const m = parts[0].padStart(2, '0');
     const d = parts[1].padStart(2, '0');
@@ -1271,7 +1479,7 @@ function normalizeDateToIso(dateStr) {
 }
 
 function formatIsoToShort(isoStr) {
-  if (!isoStr) return '8/24';
+  if (!isoStr) return '11/30';
   const parts = isoStr.split('-');
   if (parts.length === 3) {
     const m = parseInt(parts[1], 10);
@@ -1332,7 +1540,8 @@ const teamState = {
   teamGoal: 'Win Conference Championship',
   athletes: [],
   expandedAthlete: null,
-  selectedWeeks: {}
+  selectedWeeks: {},
+  currentWeek: getCurrentSeasonWeek()
 };
 
 window.switchMainView = function(viewName) {
@@ -1391,7 +1600,7 @@ window.setTeamSort = function(sortKey) {
 };
 
 window.openTeamLogRunModal = function() {
-  const selectedWk = teamState.selectedWeeks[teamState.viewer] || 1;
+  const selectedWk = teamState.selectedWeeks[teamState.viewer] || teamState.currentWeek;
   const athlete = teamState.athletes.find(a => a.name === teamState.viewer);
   const weekObj = athlete && athlete.weeks ? athlete.weeks.find(w => w.weekNumber === selectedWk) : null;
   const defaultDate = weekObj ? weekObj.startDate : SEASON_START;
@@ -1401,7 +1610,7 @@ window.openTeamLogRunModal = function() {
 window.toggleTeamAthleteCard = function(athleteName) {
   teamState.expandedAthlete = teamState.expandedAthlete === athleteName ? null : athleteName;
   if (teamState.expandedAthlete && !teamState.selectedWeeks[athleteName]) {
-    teamState.selectedWeeks[athleteName] = 1;
+    teamState.selectedWeeks[athleteName] = teamState.currentWeek;
   }
   renderTeamAthleteList();
 };
@@ -1422,6 +1631,12 @@ async function fetchAndRenderTeamLogbook() {
     const data = await res.json();
     teamState.teamGoal = data.teamGoal || 'Win Conference Championship';
     teamState.athletes = data.athletes || [];
+    teamState.currentWeek = data.currentWeek || getCurrentSeasonWeek();
+    teamState.athletes.forEach(athlete => {
+      if (!teamState.selectedWeeks[athlete.name]) {
+        teamState.selectedWeeks[athlete.name] = teamState.currentWeek;
+      }
+    });
 
     const goalEl = document.getElementById('team-banner-goal');
     if (goalEl) goalEl.textContent = teamState.teamGoal;
@@ -1451,10 +1666,10 @@ window.renderTeamAthleteList = function() {
 
   container.innerHTML = visible.map(athlete => {
     const isExpanded = teamState.expandedAthlete === athlete.name;
-    const selectedWkNum = teamState.selectedWeeks[athlete.name] || 1;
+    const selectedWkNum = teamState.selectedWeeks[athlete.name] || teamState.currentWeek;
     const weeks = athlete.weeks || [];
     const activeWeek = weeks.find(w => w.weekNumber === selectedWkNum) || weeks[0] || {
-      weekNumber: 1,
+      weekNumber: teamState.currentWeek,
       totalMileage: 0,
       averagePace: '--:--',
       dailyTotals: {},
@@ -1542,10 +1757,16 @@ function renderExpandedAthletePanel(athlete, activeWeek) {
         <div class="flex flex-wrap items-center gap-1.5">
           ${weeks.map(w => {
             const isWkActive = w.weekNumber === activeWeek.weekNumber;
+            const isCurrentWeek = w.weekNumber === teamState.currentWeek;
+            const buttonStyle = isWkActive
+              ? 'font-bold bg-[#154ECD] text-white shadow-sm'
+              : isCurrentWeek
+                ? 'font-semibold bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]'
+                : 'font-medium bg-[#FFFFFF] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border';
             return `
               <button type="button" onclick="selectTeamAthleteWeek(event, '${escapeHtml(athlete.name)}', ${w.weekNumber})"
-                      class="px-3 py-1 rounded text-[11px] font-mono cursor-pointer transition-colors ${isWkActive ? 'font-bold bg-[#154ECD] text-white shadow-sm' : 'font-medium bg-[#FFFFFF] text-[#575757] hover:text-[#080808] hover:bg-[#F2F2EE] hairline-border'}">
-                Week ${w.weekNumber} <span class="opacity-80 ml-1">${Number(w.totalMileage || 0).toFixed(1)}m</span>
+                      class="px-3 py-1 rounded text-[11px] font-mono cursor-pointer transition-colors ${buttonStyle}">
+                Week ${w.weekNumber}${isCurrentWeek ? ' <span class="ml-1 text-[9px] opacity-80">Now</span>' : ''} <span class="opacity-80 ml-1">${Number(w.totalMileage || 0).toFixed(1)}m</span>
               </button>
             `;
           }).join('')}
@@ -1561,7 +1782,7 @@ function renderExpandedAthletePanel(athlete, activeWeek) {
               <h3 class="font-semibold text-base text-[#080808] tracking-tight">Week ${activeWeek.weekNumber} Mileage Distribution</h3>
               <span class="px-1.5 py-0.5 rounded text-[9px] font-geist font-medium bg-[#EEF3FD] text-[#154ECD] border border-[#D7E3FC]">${Number(activeWeek.totalMileage || 0).toFixed(2)} mi Total</span>
             </div>
-            <p class="text-[11px] text-[#70706B] font-geist">Daily mileage vs ${Number(athlete.weeklyGoal || 55).toFixed(0)} mi target baseline</p>
+            <p class="text-[11px] text-[#70706B] font-geist">Daily mileage vs ${Number(activeWeek.weeklyGoal ?? athlete.weeklyGoal ?? 55).toFixed(0)} mi target baseline</p>
           </div>
           <div class="flex items-center gap-2 bg-[#FAFAF8] px-2.5 py-1 rounded hairline-border">
             <div class="text-right">
@@ -1657,10 +1878,27 @@ function formatRelativeTimestamp(isoStr) {
   return `${days}d ago`;
 }
 
-function initApp() {
+async function initApp() {
   initDrawerObserver();
   initKeyboardEscape();
   initTableEventListeners();
+  const todayIso = getTodayIso();
+  currentWeekNumber = getCurrentSeasonWeek();
+  const todayBadge = document.getElementById('today-date-badge');
+  if (todayBadge) {
+    const [year, month, day] = todayIso.split('-').map(Number);
+    const todayLabel = new Date(year, month - 1, day).toLocaleDateString(undefined, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric'
+    });
+    todayBadge.textContent = `Today: ${todayLabel} • Week ${currentWeekNumber}`;
+  }
+  try {
+    await loadWeeklyGoals();
+  } catch (error) {
+    console.error('Failed to load weekly goals:', error);
+  }
   const activeWeek = getWeekRange(currentWeekNumber);
   updateWeekChrome(activeWeek);
   renderWeekTableSkeleton(activeWeek.dates);

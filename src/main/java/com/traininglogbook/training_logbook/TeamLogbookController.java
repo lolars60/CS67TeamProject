@@ -2,6 +2,7 @@ package com.traininglogbook.training_logbook;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -18,8 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class TeamLogbookController {
 
     private static final String SHARED_TEAM_GOAL = "Win Conference Championship";
-    private static final LocalDate SEASON_WEEK1_START = LocalDate.of(2026, 8, 24);
-    private static final int TOTAL_WEEKS = 8;
+    private static final LocalDate SEASON_WEEK1_START = LocalDate.of(2026, 11, 30);
+    private static final int TOTAL_WEEKS = 14;
 
     private record AthleteProfile(
             String name,
@@ -57,12 +58,15 @@ public class TeamLogbookController {
 
     private final RunEntryRepository runEntryRepository;
     private final TrainingLogService trainingLogService;
+    private final WeeklyGoalRepository weeklyGoalRepository;
 
     public TeamLogbookController(
             RunEntryRepository runEntryRepository,
-            TrainingLogService trainingLogService) {
+            TrainingLogService trainingLogService,
+            WeeklyGoalRepository weeklyGoalRepository) {
         this.runEntryRepository = runEntryRepository;
         this.trainingLogService = trainingLogService;
+        this.weeklyGoalRepository = weeklyGoalRepository;
     }
 
     @GetMapping
@@ -73,10 +77,14 @@ public class TeamLogbookController {
         ensureTeamSeedData();
 
         List<Map<String, Object>> athleteCards = new ArrayList<>();
+        int currentWeek = getCurrentSeasonWeek();
 
         for (AthleteProfile profile : ROSTER) {
             boolean isViewer = profile.name().equalsIgnoreCase(viewer);
             List<RunEntry> allRuns = runEntryRepository.findByAthleteName(profile.name());
+            Map<Integer, Double> savedGoals = new LinkedHashMap<>();
+            weeklyGoalRepository.findByAthleteName(profile.name()).forEach(goal ->
+                    savedGoals.put(goal.getWeekNumber(), goal.getMileageGoal()));
 
             double cumulativeMileage = trainingLogService.roundTwoDecimals(
                     allRuns.stream()
@@ -91,17 +99,18 @@ public class TeamLogbookController {
                     .orElse(LocalDateTime.now().minusDays(7));
 
             List<Map<String, Object>> weeksData = new ArrayList<>();
-            double week1Total = 0.0;
+            double currentWeekTotal = 0.0;
 
             for (int w = 1; w <= TOTAL_WEEKS; w++) {
                 LocalDate wStart = SEASON_WEEK1_START.plusWeeks(w - 1L);
                 LocalDate wEnd = wStart.plusDays(6);
+                double weekGoal = savedGoals.getOrDefault(w, profile.weeklyGoal());
 
                 WeeklySummary summary = trainingLogService.calculateWeeklySummary(
-                        profile.name(), wStart, wEnd, profile.weeklyGoal());
+                        profile.name(), wStart, wEnd, weekGoal);
 
-                if (w == 1) {
-                    week1Total = summary.getTotalMileage();
+                if (w == currentWeek) {
+                    currentWeekTotal = summary.getTotalMileage();
                 }
 
                 List<RunEntry> weekRuns = allRuns.stream()
@@ -135,6 +144,7 @@ public class TeamLogbookController {
                 weekDto.put("startDate", wStart.toString());
                 weekDto.put("endDate", wEnd.toString());
                 weekDto.put("totalMileage", summary.getTotalMileage());
+                weekDto.put("weeklyGoal", weekGoal);
                 weekDto.put("averagePace", summary.getAveragePace());
                 weekDto.put("dailyTotals", summary.getDailyTotals());
                 weekDto.put("runs", sanitizedRuns);
@@ -148,7 +158,7 @@ public class TeamLogbookController {
             card.put("teamGoal", SHARED_TEAM_GOAL);
             card.put("weeklyGoal", profile.weeklyGoal());
             card.put("cumulativeMileage", cumulativeMileage);
-            card.put("weeklyMileage", week1Total);
+            card.put("weeklyMileage", currentWeekTotal);
             card.put("lastUpdated", lastUpdated.toString());
             card.put("isCurrentViewer", isViewer);
             card.put("weeks", weeksData);
@@ -173,8 +183,15 @@ public class TeamLogbookController {
         response.put("teamGoal", SHARED_TEAM_GOAL);
         response.put("viewer", viewer);
         response.put("sort", sort);
+        response.put("currentDate", LocalDate.now().toString());
+        response.put("currentWeek", currentWeek);
         response.put("athletes", athleteCards);
         return response;
+    }
+
+    private int getCurrentSeasonWeek() {
+        long weekNumber = ChronoUnit.WEEKS.between(SEASON_WEEK1_START, LocalDate.now()) + 1;
+        return (int) Math.min(TOTAL_WEEKS, Math.max(1, weekNumber));
     }
 
     private void ensureTeamSeedData() {
@@ -205,82 +222,82 @@ public class TeamLogbookController {
             }
         }
 
-        // Seed the 4 preview teammates if they do not have runs yet in H2
+        // Seed the 4 preview teammates if they do not have runs yet this season
         if (runEntryRepository.findByAthleteName("Lanse").isEmpty()) {
             saveSeedRuns(List.of(
-                    makeRun("Lanse", "2026-08-24", "Run 1", 8.5, "6:35", "55:58", "Normal Run", "Adidas Adistar",
+                    makeRun("Lanse", "2026-11-30", "Run 1", 8.5, "6:35", "55:58", "Normal Run", "Adidas Adistar",
                             "Crisp morning miles, felt super smooth.", "Resting HR 47 bpm — great recovery.", now.minusDays(14)),
-                    makeRun("Lanse", "2026-08-25", "Run 1", 10.0, "6:12", "1:02:00", "Workout", "Nike Vaporfly 3",
+                    makeRun("Lanse", "2026-12-01", "Run 1", 10.0, "6:12", "1:02:00", "Workout", "Nike Vaporfly 3",
                             "5x1K threshold reps on grass with Marcus!", "Felt controlled through rep 5.", now.minusDays(13)),
-                    makeRun("Lanse", "2026-08-26", "Run 1", 7.0, "6:52", "48:04", "Recovery", "Nike Vomero",
+                    makeRun("Lanse", "2026-12-02", "Run 1", 7.0, "6:52", "48:04", "Recovery", "Nike Vomero",
                             "Easy shakeout loop.", null, now.minusDays(12)),
-                    makeRun("Lanse", "2026-08-27", "Run 1", 9.0, "6:40", "1:00:00", "Normal Run", "Adidas Adistar",
+                    makeRun("Lanse", "2026-12-03", "Run 1", 9.0, "6:40", "1:00:00", "Normal Run", "Adidas Adistar",
                             "Rolling hills out by the lake.", "Hydrate better before afternoon sessions.", now.minusDays(11)),
-                    makeRun("Lanse", "2026-08-28", "Run 1", 8.0, "6:28", "51:44", "Tempo", "Adidas Adistar",
+                    makeRun("Lanse", "2026-12-04", "Run 1", 8.0, "6:28", "51:44", "Tempo", "Adidas Adistar",
                             "4-mile progression finish felt dialed in.", null, now.minusDays(10)),
-                    makeRun("Lanse", "2026-08-29", "Run 1", 13.5, "6:38", "1:29:33", "Long Run", "Nike Vomero",
+                    makeRun("Lanse", "2026-12-05", "Run 1", 13.5, "6:38", "1:29:33", "Long Run", "Nike Vomero",
                             "Best long run of the block! Closed the last 2 miles fast.", "Gel at mile 7 worked great.", now.minusDays(9)),
-                    makeRun("Lanse", "2026-09-01", "Run 1", 11.0, "6:18", "1:09:18", "Workout", "Nike Vaporfly 3",
+                    makeRun("Lanse", "2026-12-07", "Run 1", 11.0, "6:18", "1:09:18", "Workout", "Nike Vaporfly 3",
                             "Week 2 cruise intervals on the track.", "Left hamstring felt 100% solid.", now.minusDays(4)),
-                    makeRun("Lanse", "2026-09-05", "Run 1", 14.0, "6:42", "1:33:48", "Long Run", "Adidas Adistar",
+                    makeRun("Lanse", "2026-12-09", "Run 1", 14.0, "6:42", "1:33:48", "Long Run", "Adidas Adistar",
                             "14 miles steady with the varsity group.", null, now.minusMinutes(42))
             ));
         }
 
         if (runEntryRepository.findByAthleteName("Marcus").isEmpty()) {
             saveSeedRuns(List.of(
-                    makeRun("Marcus", "2026-08-24", "Run 1", 9.0, "6:30", "58:30", "Normal Run", "Nike Vomero",
+                    makeRun("Marcus", "2026-11-30", "Run 1", 9.0, "6:30", "58:30", "Normal Run", "Nike Vomero",
                             "Kicking off Week 1 with the lead pack.", "Arch felt slightly sore, rolled it out.", now.minusDays(14)),
-                    makeRun("Marcus", "2026-08-25", "Run 1", 11.5, "6:08", "1:10:32", "Workout", "Nike Vaporfly 3",
+                    makeRun("Marcus", "2026-12-01", "Run 1", 11.5, "6:08", "1:10:32", "Workout", "Nike Vaporfly 3",
                             "6x1 mile repeats @ threshold — team energy was awesome.", "Hit 5:14 avg across all 6.", now.minusDays(13)),
-                    makeRun("Marcus", "2026-08-26", "Run 1", 7.5, "6:55", "51:53", "Recovery", "Nike Vomero",
+                    makeRun("Marcus", "2026-12-02", "Run 1", 7.5, "6:55", "51:53", "Recovery", "Nike Vomero",
                             null, "Kept effort super easy, 8.5h sleep.", now.minusDays(12)),
-                    makeRun("Marcus", "2026-08-27", "Run 1", 9.5, "6:36", "1:02:42", "Normal Run", "Adidas Adistar",
+                    makeRun("Marcus", "2026-12-03", "Run 1", 9.5, "6:36", "1:02:42", "Normal Run", "Adidas Adistar",
                             "Windy midweek aerobic run.", null, now.minusDays(11)),
-                    makeRun("Marcus", "2026-08-28", "Run 1", 8.0, "6:25", "51:20", "Tempo", "Adidas Adistar",
+                    makeRun("Marcus", "2026-12-04", "Run 1", 8.0, "6:25", "51:20", "Tempo", "Adidas Adistar",
                             "Fartlek 10x1 min on / 1 min off.", "Felt sharp on the pickups.", now.minusDays(10)),
-                    makeRun("Marcus", "2026-08-29", "Run 1", 14.5, "6:34", "1:35:13", "Long Run", "Nike Vomero",
+                    makeRun("Marcus", "2026-12-05", "Run 1", 14.5, "6:34", "1:35:13", "Long Run", "Nike Vomero",
                             "Negative split the back half on the dirt trails.", "Zero arch pain with new insoles.", now.minusDays(9)),
-                    makeRun("Marcus", "2026-09-02", "Run 1", 10.5, "6:15", "1:05:38", "Workout", "Nike Vaporfly 3",
+                    makeRun("Marcus", "2026-12-08", "Run 1", 10.5, "6:15", "1:05:38", "Workout", "Nike Vaporfly 3",
                             "Week 2 tempo 5 miles @ 5:22 pace.", "Need extra electrolytes on humid days.", now.minusHours(3))
             ));
         }
 
         if (runEntryRepository.findByAthleteName("Julian").isEmpty()) {
             saveSeedRuns(List.of(
-                    makeRun("Julian", "2026-08-24", "Run 1", 6.5, "6:48", "44:12", "Normal Run", "Adidas Adistar",
+                    makeRun("Julian", "2026-11-30", "Run 1", 6.5, "6:48", "44:12", "Normal Run", "Adidas Adistar",
                             "Easy opener + core circuit.", null, now.minusDays(14)),
-                    makeRun("Julian", "2026-08-25", "Run 1", 8.5, "6:20", "53:50", "Workout", "Nike Vaporfly 3",
+                    makeRun("Julian", "2026-12-01", "Run 1", 8.5, "6:20", "53:50", "Workout", "Nike Vaporfly 3",
                             "8x400m @ 1500m rhythm — snappy turnover!", "Hit 64s smoothly without straining.", now.minusDays(13)),
-                    makeRun("Julian", "2026-08-26", "Run 1", 6.0, "7:02", "42:12", "Recovery", "Nike Vomero",
+                    makeRun("Julian", "2026-12-02", "Run 1", 6.0, "7:02", "42:12", "Recovery", "Nike Vomero",
                             "Soft grass recovery miles.", "Shins felt completely fine.", now.minusDays(12)),
-                    makeRun("Julian", "2026-08-27", "Run 1", 7.5, "6:45", "50:38", "Normal Run", "Adidas Adistar",
+                    makeRun("Julian", "2026-12-03", "Run 1", 7.5, "6:45", "50:38", "Normal Run", "Adidas Adistar",
                             "Smooth aerobic miles + 6 strides.", null, now.minusDays(11)),
-                    makeRun("Julian", "2026-08-28", "Run 1", 6.5, "6:32", "42:28", "Tempo", "Adidas Adistar",
+                    makeRun("Julian", "2026-12-04", "Run 1", 6.5, "6:32", "42:28", "Tempo", "Adidas Adistar",
                             "20-minute threshold cruise on bike path.", null, now.minusDays(10)),
-                    makeRun("Julian", "2026-08-29", "Run 1", 10.5, "6:50", "1:11:45", "Long Run", "Nike Vomero",
-                            "First 10+ miler of the fall, felt strong!", "Eat breakfast 90 mins before long runs.", now.minusDays(9)),
-                    makeRun("Julian", "2026-09-08", "Run 1", 9.0, "6:24", "57:36", "Workout", "Nike Vaporfly 3",
-                            "Week 3 ladder 1200-800-400-800-1200.", "Closed the final 1200 hard.", now.minusHours(19))
+                    makeRun("Julian", "2026-12-05", "Run 1", 10.5, "6:50", "1:11:45", "Long Run", "Nike Vomero",
+                            "First 10+ miler this season, felt strong!", "Eat breakfast 90 mins before long runs.", now.minusDays(9)),
+                    makeRun("Julian", "2026-12-09", "Run 1", 9.0, "6:24", "57:36", "Workout", "Nike Vaporfly 3",
+                            "Week 2 ladder 1200-800-400-800-1200.", "Closed the final 1200 hard.", now.minusHours(19))
             ));
         }
 
         if (runEntryRepository.findByAthleteName("David").isEmpty()) {
             saveSeedRuns(List.of(
-                    makeRun("David", "2026-08-24", "Run 1", 7.0, "6:46", "47:22", "Normal Run", "Nike Vomero",
+                    makeRun("David", "2026-11-30", "Run 1", 7.0, "6:46", "47:22", "Normal Run", "Nike Vomero",
                             "Easy miles + hurdle mobility drills.", "Hip flexors felt much looser after drills.", now.minusDays(14)),
-                    makeRun("David", "2026-08-25", "Run 1", 9.0, "6:18", "56:42", "Workout", "Nike Vaporfly 3",
+                    makeRun("David", "2026-12-01", "Run 1", 9.0, "6:18", "56:42", "Workout", "Nike Vaporfly 3",
                             "6x800m with barrier rhythm work.", null, now.minusDays(13)),
-                    makeRun("David", "2026-08-26", "Run 1", 6.0, "7:00", "42:00", "Recovery", "Nike Vomero",
+                    makeRun("David", "2026-12-02", "Run 1", 6.0, "7:00", "42:00", "Recovery", "Nike Vomero",
                             "Easy recovery jog with Julian.", null, now.minusDays(12)),
-                    makeRun("David", "2026-08-27", "Run 1", 8.0, "6:44", "53:52", "Normal Run", "Adidas Adistar",
+                    makeRun("David", "2026-12-03", "Run 1", 8.0, "6:44", "53:52", "Normal Run", "Adidas Adistar",
                             "Rolling park trails.", "Focus on relaxing shoulders on uphills.", now.minusDays(11)),
-                    makeRun("David", "2026-08-28", "Run 1", 7.0, "6:30", "45:30", "Tempo", "Adidas Adistar",
+                    makeRun("David", "2026-12-04", "Run 1", 7.0, "6:30", "45:30", "Tempo", "Adidas Adistar",
                             "3-mile tempo + 4x150m strides.", null, now.minusDays(10)),
-                    makeRun("David", "2026-08-29", "Run 1", 11.5, "6:45", "1:17:38", "Long Run", "Nike Vomero",
+                    makeRun("David", "2026-12-05", "Run 1", 11.5, "6:45", "1:17:38", "Long Run", "Nike Vomero",
                             "11.5 miles with the team, awesome vibes.", "Ice bath after helped recovery.", now.minusDays(9)),
-                    makeRun("David", "2026-09-14", "Run 1", 8.5, "6:38", "56:23", "Normal Run", "Adidas Adistar",
-                            "Week 4 opener — legs feeling fresh.", "Check iron & sleep this week.", now.minusDays(2))
+                    makeRun("David", "2026-12-07", "Run 1", 8.5, "6:38", "56:23", "Normal Run", "Adidas Adistar",
+                            "Week 2 opener — legs feeling fresh.", "Check iron & sleep this week.", now.minusDays(2))
             ));
         }
     }
